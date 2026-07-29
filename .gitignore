@@ -1,0 +1,17 @@
+# 外部データソース(容量・ライセンスのためコミットしない。コミットするのは生成物のみ)
+data_src/
+
+# 内部資料(公開リポジトリ = GitHub Pages 配信用のため含めない)
+CLAUDE.md
+HANDOFF_*.md
+VISION_*.md
+REPORT_TO_PLANNING_*.md
+CHECKLIST_*.md
+.claude/
+docs/
+design/
+scripts/
+tests/
+
+# macOS
+.DS_Store

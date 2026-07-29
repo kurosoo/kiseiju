@@ -1,0 +1,1449 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0C1424">
+<title>寄声獣 v0.1</title>
+<!--
+  ═══════════════════════════════════════════════════════════════
+  寄声獣 (きせいじゅう) v0.1 — 卓上の音獣水槽 / tabletop soundbeast aquarium
+  ───────────────────────────────────────────────────────────────
+  動作環境: iPhone / iPad の Safari (iOS 16+ 推奨)。
+  マイク使用のため https で開く必要があります。
+  もっとも簡単な公開方法: このファイルを Netlify Drop (app.netlify.com/drop)
+  にドラッグするか、GitHub Pages に置き、そのURLを二台のSafariで開く。
+
+  ▼ 音韻データの差し込み口
+  data/kiseiju_data.js が window.KISEIJU_DATA を定義し、内蔵のプレースホルダを置き換えます。
+  このファイルは scripts/build_language_table.py が PHOIBLE から生成したもので、
+  手で編集せず、スクリプトを回し直してください。
+    window.KISEIJU_DATA = {
+      languages: [ { name:"日本語", vec:[p,f,n,v] }, ... ],  // 比率合計1
+      glyphs: { p:[...], f:[...], n:[...], v:[...] }          // 画面を漂う音素字(省略可)
+    };
+  ※ languages の並び順は歌ペイロードの langIdx そのものです。並びを変えるときは
+     PAYLOAD_VER を上げてください。
+  ═══════════════════════════════════════════════════════════════
+-->
+<style>
+  :root{
+    --shinkai:#0C1424; --minamo:#16233E; --gekko:#E7ECF4; --moya:#93A0B8;
+    --hakko:#8FE3CF; --andon:#E8B37E; --shinju:#EFE6D8; --sango:#E2836F;
+    --line:rgba(147,160,184,.18);
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;overflow:hidden;background:var(--shinkai);
+    font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",-apple-system,sans-serif;
+    color:var(--gekko);touch-action:manipulation;-webkit-user-select:none;user-select:none;}
+  .serif{font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif;}
+
+  #cv{position:fixed;inset:0;width:100%;height:100%;display:block;background:var(--shinkai);}
+
+  /* ---------- HUD ---------- */
+  .hud{position:fixed;z-index:5;pointer-events:none;}
+  #earWrap{top:calc(10px + env(safe-area-inset-top));left:calc(14px + env(safe-area-inset-left));
+    display:flex;align-items:center;gap:8px;opacity:.35;transition:opacity .5s;}
+  #earWrap.on{opacity:1;}
+  #earLabel{font-size:11px;letter-spacing:.25em;color:var(--hakko);}
+  #moonWrap{top:calc(10px + env(safe-area-inset-top));right:calc(14px + env(safe-area-inset-right));
+    display:flex;align-items:center;gap:8px;}
+  #moonLabel{font-size:10px;letter-spacing:.15em;color:var(--moya);}
+  #craving{top:calc(14px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);
+    font-size:11px;letter-spacing:.3em;color:var(--moya);opacity:.85;}
+  #subtitle{bottom:calc(56px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;
+    font-size:17px;letter-spacing:.28em;color:var(--gekko);opacity:0;transition:opacity .8s;
+    text-shadow:0 0 14px rgba(12,20,36,.9);padding:0 24px;}
+  #subtitle.show{opacity:.95;}
+
+  .btn{pointer-events:auto;background:rgba(22,35,62,.68);border:1px solid var(--line);
+    color:var(--gekko);border-radius:999px;font-size:12px;letter-spacing:.2em;
+    padding:9px 16px;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);}
+  .btn:active{background:rgba(143,227,207,.16);}
+  .btn[disabled]{opacity:.35;}
+  #btnRow{position:fixed;z-index:6;bottom:calc(12px + env(safe-area-inset-bottom));
+    right:calc(14px + env(safe-area-inset-right));display:flex;gap:10px;}
+  #btnMenu{position:fixed;z-index:6;bottom:calc(12px + env(safe-area-inset-bottom));
+    left:calc(14px + env(safe-area-inset-left));}
+
+  /* ---------- 全画面オーバーレイ ---------- */
+  .layer{position:fixed;inset:0;z-index:20;background:
+    radial-gradient(900px 500px at 50% -10%, #14203A 0%, transparent 60%), var(--shinkai);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    text-align:center;padding:32px;gap:14px;}
+  .layer h1{font-size:44px;letter-spacing:.14em;font-weight:600;}
+  .layer .en{font-family:Georgia,serif;letter-spacing:.34em;font-size:10px;color:var(--moya);text-transform:uppercase;}
+  .layer p{font-size:13px;color:var(--moya);line-height:2.1;letter-spacing:.06em;max-width:520px;}
+  .layer p b{color:var(--gekko);font-weight:600;}
+  .layer .big{margin-top:10px;background:rgba(143,227,207,.12);border-color:rgba(143,227,207,.4);
+    font-size:14px;padding:13px 30px;}
+  .hidden{display:none !important;}
+
+  #gate .tate{writing-mode:vertical-rl;font-size:20px;letter-spacing:.5em;color:var(--gekko);line-height:2.4;}
+
+  /* ---------- メニュー ---------- */
+  #menu{position:fixed;top:0;right:0;bottom:0;width:min(420px,88vw);z-index:30;
+    background:linear-gradient(180deg,#101B33,#0B1326);border-left:1px solid var(--line);
+    transform:translateX(105%);transition:transform .35s cubic-bezier(.2,.8,.2,1);
+    display:flex;flex-direction:column;}
+  #menu.open{transform:translateX(0);}
+  #menuHead{display:flex;align-items:center;justify-content:space-between;
+    padding:calc(12px + env(safe-area-inset-top)) 16px 10px;border-bottom:1px solid var(--line);}
+  #menuHead .t{font-size:15px;letter-spacing:.3em;}
+  #tabs{display:flex;border-bottom:1px solid var(--line);}
+  #tabs button{flex:1;background:none;border:none;color:var(--moya);font-size:11px;
+    letter-spacing:.12em;padding:10px 2px;border-bottom:2px solid transparent;}
+  #tabs button.on{color:var(--hakko);border-bottom-color:var(--hakko);}
+  #menuBody{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;
+    padding:16px 16px calc(20px + env(safe-area-inset-bottom));font-size:13px;line-height:2;}
+  #menuBody h4{font-size:12px;letter-spacing:.25em;color:var(--hakko);margin:14px 0 6px;}
+  .memGrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+  .memGrid img{width:100%;border-radius:10px;border:1px solid var(--line);display:block;}
+  .memGrid .cap{font-size:10px;color:var(--moya);letter-spacing:.08em;margin-top:2px;}
+  .rowBtn{display:block;width:100%;text-align:left;background:rgba(22,35,62,.5);
+    border:1px solid var(--line);color:var(--gekko);border-radius:12px;
+    padding:11px 14px;font-size:13px;letter-spacing:.1em;margin:8px 0;}
+  .rowBtn small{display:block;color:var(--moya);font-size:10px;letter-spacing:.06em;margin-top:2px;}
+  .pearlDot{display:inline-block;width:12px;height:12px;border-radius:50%;
+    background:radial-gradient(circle at 35% 30%, #fff, var(--shinju) 55%, #cbbfa8);
+    margin-right:10px;vertical-align:-1px;}
+  input[type=range]{width:100%;}
+  .friendCard{display:flex;align-items:center;gap:12px;background:rgba(22,35,62,.5);
+    border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0;}
+  .friendCard canvas{width:56px;height:44px;border-radius:8px;background:var(--minamo);}
+  .friendCard .nm{font-size:14px;letter-spacing:.15em;}
+  .friendCard .sub{font-size:10px;color:var(--moya);}
+
+  /* ---------- 散歩・トースト ---------- */
+  #walk{position:fixed;inset:0;z-index:25;background:#020409;display:none;
+    align-items:center;justify-content:center;flex-direction:column;gap:20px;}
+  #walk.on{display:flex;}
+  #walkDot{width:14px;height:14px;border-radius:50%;background:var(--hakko);
+    box-shadow:0 0 18px var(--hakko);opacity:.25;transition:opacity .3s, box-shadow .3s;}
+  #walkDot.pulse{opacity:1;box-shadow:0 0 42px var(--hakko);}
+  #walkMsg{font-size:11px;letter-spacing:.4em;color:#39465f;}
+  #toast{position:fixed;top:calc(52px + env(safe-area-inset-top));left:50%;
+    transform:translateX(-50%);z-index:40;background:rgba(16,27,51,.9);
+    border:1px solid var(--line);border-radius:999px;padding:9px 22px;font-size:12px;
+    letter-spacing:.2em;color:var(--gekko);opacity:0;transition:opacity .5s;pointer-events:none;
+    white-space:nowrap;}
+  #toast.show{opacity:1;}
+
+  #nightVeil{position:fixed;inset:0;z-index:8;background:rgba(2,4,10,.55);
+    pointer-events:none;opacity:0;transition:opacity 2s;}
+  #nightVeil.on{opacity:1;}
+</style>
+</head>
+<body>
+
+<canvas id="cv"></canvas>
+<div id="nightVeil"></div>
+
+<!-- HUD -->
+<div class="hud" id="earWrap">
+  <svg width="40" height="34" viewBox="0 0 100 84">
+    <path d="M34,18 q-20,0 -20,22 q0,18 14,21 q3,15 18,15 q12,0 15,-12"
+      stroke="#8FE3CF" stroke-width="7" fill="none" stroke-linecap="round"/>
+    <g id="earWaves" opacity="0">
+      <path d="M74,26 q9,12 0,24" stroke="#8FE3CF" stroke-width="6" fill="none" stroke-linecap="round"/>
+      <path d="M88,18 q15,21 0,42" stroke="#8FE3CF" stroke-width="6" fill="none" stroke-linecap="round" opacity=".7"/>
+    </g>
+  </svg>
+  <span id="earLabel">きいている</span>
+</div>
+<div class="hud" id="moonWrap">
+  <span id="moonLabel">まんぷくまで</span>
+  <svg width="30" height="30" viewBox="0 0 40 40">
+    <circle cx="20" cy="20" r="15" fill="none" stroke="#93A0B8" stroke-width="2" opacity=".55"/>
+    <clipPath id="moonClip"><rect id="moonRect" x="5" y="35" width="30" height="0"/></clipPath>
+    <circle cx="20" cy="20" r="14" fill="#EFE6D8" opacity=".9" clip-path="url(#moonClip)"/>
+  </svg>
+</div>
+<div class="hud" id="craving"></div>
+<div class="hud" id="subtitle"></div>
+
+<button class="btn" id="btnMenu">めにゅー</button>
+<div id="btnRow">
+  <button class="btn" id="btnWalk">さんぽ</button>
+  <button class="btn" id="btnSing" disabled>うたで挨拶</button>
+</div>
+
+<!-- 縦向きゲート -->
+<div class="layer hidden" id="gate">
+  <svg width="76" height="76" viewBox="0 0 100 100">
+    <path d="M28,62 Q28,30 50,30 Q72,30 72,62 Q61,56 50,62 Q39,56 28,62" fill="#8FE3CF" opacity=".85"/>
+    <circle cx="42" cy="46" r="2.6" fill="#0C1424"/><circle cx="58" cy="46" r="2.6" fill="#0C1424"/>
+  </svg>
+  <div class="tate serif">よこむきにして、<br>つくえに　おいてください。</div>
+  <p>水槽は、テーブルのまんなかでしか開きません。</p>
+</div>
+
+<!-- はじまり -->
+<div class="layer" id="onboard">
+  <div class="en">Kiseiju — Tabletop Soundbeast Aquarium</div>
+  <h1 class="serif">寄声獣</h1>
+  <p><b>声を食べて育つ、卓上の小さな水槽。</b><br>
+  聞いた音はその場で消化され、録音としては残りません。<br>
+  のこるのは、この子がとくに気に入った数秒——<b>真珠</b>だけ。</p>
+  <button class="btn big" id="btnStart">マイクをゆるして、はじめる</button>
+  <button class="btn" id="btnDemo">デモの餌で、ながめるだけ</button>
+  <p id="obNote" style="font-size:11px;opacity:.75;">※ うまく始まらないときは、Safariで https のURLから開いてください。</p>
+</div>
+
+<!-- メニュー -->
+<div id="menu">
+  <div id="menuHead"><span class="t serif">寄声獣</span>
+    <button class="btn" id="btnMenuClose">とじる</button></div>
+  <div id="tabs">
+    <button data-tab="kono" class="on">この子</button>
+    <button data-tab="omoide">おもいで</button>
+    <button data-tab="shinju">しんじゅ</button>
+    <button data-tab="deatta">であった</button>
+    <button data-tab="settei">せってい</button>
+  </div>
+  <div id="menuBody"></div>
+</div>
+
+<!-- 散歩 -->
+<div id="walk">
+  <div id="walkDot"></div>
+  <div id="walkMsg">りーどを　にぎっている</div>
+</div>
+
+<div id="toast"></div>
+
+<!-- 言語テーブル(PHOIBLE由来。scripts/build_language_table.py が生成)。
+     読み込みに失敗しても下のプレースホルダで動く。 -->
+<script src="data/kiseiju_data.js"></script>
+<script>
+/* ================================================================
+   §0 データ(プレースホルダ) — window.KISEIJU_DATA で差し替え可
+   data/kiseiju_data.js が読めたときは、そちらの languages が使われる。
+================================================================ */
+const DATA = Object.assign({
+  languages: [
+    {name:"ハワイ語", vec:[0.10,0.08,0.18,0.64]},
+    {name:"日本語", vec:[0.22,0.18,0.22,0.38]},
+    {name:"フィンランド語", vec:[0.20,0.12,0.20,0.48]},
+    {name:"イタリア語", vec:[0.24,0.14,0.20,0.42]},
+    {name:"スワヒリ語", vec:[0.24,0.14,0.30,0.32]},
+    {name:"フランス語", vec:[0.24,0.22,0.26,0.28]},
+    {name:"ポルトガル語", vec:[0.20,0.24,0.26,0.30]},
+    {name:"韓国語", vec:[0.30,0.16,0.24,0.30]},
+    {name:"ヒンディー語", vec:[0.34,0.16,0.22,0.28]},
+    {name:"ドイツ語", vec:[0.30,0.30,0.16,0.24]},
+    {name:"チェコ語", vec:[0.30,0.34,0.14,0.22]},
+    {name:"アラビア語", vec:[0.28,0.34,0.18,0.20]},
+    {name:"ナバホ語", vec:[0.26,0.38,0.14,0.22]},
+    {name:"ジョージア語", vec:[0.40,0.26,0.12,0.22]},
+    {name:"コサ語", vec:[0.38,0.20,0.24,0.18]},
+  ],
+  glyphs: {
+    p:["k","t","p","g","ʔ","d"], f:["s","ʃ","f","ç","h","z"],
+    n:["m","n","ŋ","ɲ"], v:["a","o","i","e","ɯ","ə"]
+  }
+}, (typeof window!=="undefined" && window.KISEIJU_DATA) || {});
+
+const QUOTA = 24;          // 1栄養素の孵化ノルマ
+const QUOTA_TOTAL = 120;   // 総量ノルマ
+const CLASSES = ["p","f","n","v"];
+const CLASS_JA = {p:"はれつおん", f:"まさつおん", n:"びおん", v:"ぼいん"};
+
+/* 「◯◯語に NN% 似ています」のスケール定数。sim = exp(-距離/LANG_TAU)。
+   小さいほど数字が辛くなる。0.20 は2186言語のテーブルで表示%の中央値が
+   85%前後になる値(scripts/build_language_table.py が実データから校正)。
+   実機で孵化時の栄養ベクトルを集めたら測り直すこと。 */
+const LANG_TAU = 0.20;
+
+/* ================================================================
+   §1 ユーティリティ / ストレージ抽象層
+   優先順: window.storage(artifact) → localStorage(Safari) → メモリ
+================================================================ */
+const $ = id => document.getElementById(id);
+const clamp = (x,a,b)=>Math.max(a,Math.min(b,x));
+const lerp = (a,b,t)=>a+(b-a)*t;
+const now = ()=>Date.now();
+function mulberry(seed){ let a=seed>>>0; return function(){ a|=0;a=a+0x6D2B79F5|0;
+  let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t;
+  return ((t^t>>>14)>>>0)/4294967296; }; }
+
+const Store = (()=>{
+  const mem = {};
+  let mode = "mem";
+  if (typeof window!=="undefined" && window.storage && window.storage.get) mode="ws";
+  else { try { const t="__kjt"; localStorage.setItem(t,"1"); localStorage.removeItem(t); mode="ls"; } catch(e){} }
+  return {
+    mode,
+    async get(k){ try{
+      if(mode==="ws"){ const r=await window.storage.get(k); return r?r.value:null; }
+      if(mode==="ls"){ return localStorage.getItem(k); }
+      return (k in mem)?mem[k]:null; }catch(e){ return null; } },
+    async set(k,v){ try{
+      if(mode==="ws"){ await window.storage.set(k,v); return true; }
+      if(mode==="ls"){ localStorage.setItem(k,v); return true; }
+      mem[k]=v; return true; }catch(e){ return false; } },
+    async del(k){ try{
+      if(mode==="ws"){ await window.storage.delete(k); }
+      else if(mode==="ls"){ localStorage.removeItem(k); }
+      else delete mem[k]; }catch(e){} },
+    async list(prefix){ try{
+      if(mode==="ws"){ const r=await window.storage.list(prefix); return r?r.keys:[]; }
+      if(mode==="ls"){ const out=[]; for(let i=0;i<localStorage.length;i++){
+        const k=localStorage.key(i); if(k && k.startsWith(prefix)) out.push(k); } return out.sort(); }
+      return Object.keys(mem).filter(k=>k.startsWith(prefix)).sort(); }catch(e){ return []; } }
+  };
+})();
+
+/* ================================================================
+   §2 うたコーデック  /*__CODEC_BEGIN__*/
+/* 全音音階16音のMFSK。プリアンブル(交互マーカー)→長音→34シンボル(17byte)
+   →終止音。同じ節を二度うたう(FEC代わりの反復)。CRC8で検証。 */
+const KiseijuCodec = (()=>{
+  const DATA16 = [698.46,784.00,880.00,987.77,1108.73,1244.51,1396.91,1568.00,
+                  1760.00,1975.53,2217.46,2489.02,2793.83,3135.96,3520.00,3951.07];
+  const MARK_A = 622.25, MARK_B = 554.37; // 前奏用マーカー(データ帯の下)
+  const FREQS = DATA16.concat([MARK_A, MARK_B]); // idx 16=A, 17=B
+  const SYM_D = 0.075, PRE_D = 0.090, START_D = 0.150, END_D = 0.090, GAP_D = 0.28;
+  const NBYTES = 17; // 16 payload + crc8
+  const AMP = 0.85;
+
+  function crc8(bytes, n){ let c=0;
+    for(let i=0;i<n;i++){ c^=bytes[i];
+      for(let b=0;b<8;b++){ c = (c&0x80) ? ((c<<1)^0x07)&0xFF : (c<<1)&0xFF; } }
+    return c; }
+
+  function buildSongSamples(bytes17, sr){
+    const segs=[];
+    const verse=()=>{
+      for(let i=0;i<6;i++) segs.push({f: i%2?MARK_B:MARK_A, d:PRE_D});
+      segs.push({f:MARK_B, d:START_D});
+      for(let i=0;i<NBYTES;i++){ const by=bytes17[i];
+        segs.push({f:DATA16[(by>>4)&15], d:SYM_D});
+        segs.push({f:DATA16[by&15], d:SYM_D}); }
+      segs.push({f:MARK_A, d:END_D});
+    };
+    verse(); segs.push({f:0, d:GAP_D}); verse();
+    let total=0; for(const s of segs) total+=Math.round(s.d*sr);
+    const out=new Float32Array(total);
+    let idx=0, phase=0;
+    const attN=Math.round(0.008*sr), relN=Math.round(0.010*sr);
+    for(const s of segs){ const n=Math.round(s.d*sr);
+      if(s.f===0){ idx+=n; phase=0; continue; }
+      const w=2*Math.PI*s.f/sr;
+      for(let j=0;j<n;j++){
+        let env=1;
+        if(j<attN) env=j/attN;
+        const rem=n-j; if(rem<relN) env=Math.min(env, rem/relN);
+        out[idx+j]=Math.sin(phase)*AMP*env;
+        phase+=w; if(phase>6.283185307) phase-=6.283185307;
+      }
+      idx+=n;
+    }
+    return out;
+  }
+  function songDuration(sr){ return buildSongLength(sr)/sr; }
+  function buildSongLength(sr){
+    const perVerse = Math.round(PRE_D*sr)*6 + Math.round(START_D*sr)
+      + Math.round(SYM_D*sr)*NBYTES*2 + Math.round(END_D*sr);
+    return perVerse*2 + Math.round(GAP_D*sr);
+  }
+
+  function createDecoder(sr, onFrame){
+    const WIN=2048, HOP=512;
+    const ring=new Float32Array(WIN); let rIdx=0, count=0, sinceHop=0;
+    const hann=new Float32Array(WIN);
+    for(let i=0;i<WIN;i++) hann[i]=0.5-0.5*Math.cos(2*Math.PI*i/(WIN-1));
+    const coeffs=FREQS.map(f=>2*Math.cos(2*Math.PI*f/sr));
+    const temp=new Float32Array(WIN);
+    const hopDur=HOP/sr;
+
+    let state="SEARCH";
+    let runs=[]; let curTone=-1, curLen=0;
+    let noiseP=1e-7;
+    let t0=0, hopTime=0, symIdx=0;
+    const acc=new Float32Array(16); let accN=0;
+    const nibbles=[];
+    let weakHops=0, refractory=0;
+    let muted=false, muteUntil=0;
+
+    function powersNow(){
+      // リングを時系列順にtempへ + Hann
+      for(let i=0;i<WIN;i++) temp[i]=ring[(rIdx+i)%WIN]*hann[i];
+      const P=new Array(FREQS.length);
+      for(let k=0;k<FREQS.length;k++){
+        const c=coeffs[k]; let s1=0,s2=0;
+        for(let i=0;i<WIN;i++){ const s0=temp[i]+c*s1-s2; s2=s1; s1=s0; }
+        P[k]=s1*s1+s2*s2-c*s1*s2;
+      }
+      return P;
+    }
+    function resetSearch(){ state="SEARCH"; runs=[]; curTone=-1; curLen=0;
+      nibbles.length=0; symIdx=0; acc.fill(0); accN=0; weakHops=0; }
+
+    function analyze(){
+      hopTime+=hopDur;
+      if(muted){ if(hopTime<muteUntil) { curTone=-1; curLen=0; runs=[]; return; } muted=false; }
+      if(refractory>0){ refractory--; return; }
+      const P=powersNow();
+      let total=0, best=-1, pb=0, second=0;
+      for(let k=0;k<P.length;k++){ total+=P[k];
+        if(P[k]>pb){ second=pb; pb=P[k]; best=k; } else if(P[k]>second) second=P[k]; }
+      const avg=total/P.length;
+      const conf = pb/(total+1e-12);
+      if(conf<0.35) noiseP = noiseP*0.98 + avg*0.02;
+      const strong = conf>0.5 && pb > 6*noiseP;
+      const tone = strong ? best : -1;
+
+      if(state==="SEARCH"){
+        if(tone===curTone){ curLen++; }
+        else {
+          if(curTone>=0 && curLen>=3) runs.push({t:curTone,l:curLen});
+          if(runs.length>10) runs.shift();
+          curTone=tone; curLen=1;
+        }
+        // 長いBの継続を監視(アーム&起動はrun中に判断)
+        if(curTone===17 && curLen>=10){
+          // 直前が交互マーカーだったか
+          let alt=0;
+          for(let i=runs.length-1;i>=0;i--){
+            const r=runs[i];
+            const expect = (alt%2===0)?16:17; // 直前はA, その前はB...
+            if(r.t===expect && r.l>=4 && r.l<=14) alt++;
+            else break;
+          }
+          if(alt>=3){
+            // 長音の終わりを待つ: 次にトーンが変わった瞬間 t0 確定
+            state="ARMED";
+          }
+        }
+      }
+      else if(state==="ARMED"){
+        if(tone===17){ curLen++; }
+        else {
+          t0=hopTime; state="DATA"; symIdx=0; nibbles.length=0;
+          acc.fill(0); accN=0; weakHops=0;
+          curTone=tone; curLen=1;
+        }
+      }
+      else if(state==="DATA"){
+        const tRel=hopTime-t0;
+        const k=Math.floor(tRel/SYM_D);
+        if(k>symIdx){
+          // シンボル確定
+          if(accN>0){ let bi=0,bp=-1;
+            for(let i=0;i<16;i++){ if(acc[i]>bp){bp=acc[i];bi=i;} }
+            nibbles.push(bi);
+          } else nibbles.push(0);
+          acc.fill(0); accN=0; symIdx=k;
+          if(nibbles.length>=NBYTES*2){
+            const bytes=new Uint8Array(NBYTES);
+            for(let i=0;i<NBYTES;i++) bytes[i]=(nibbles[2*i]<<4)|nibbles[2*i+1];
+            const ok = crc8(bytes,16)===bytes[16] && bytes[0]===0x4B;
+            resetSearch(); refractory=Math.round(0.20/hopDur);
+            if(ok && onFrame) onFrame(bytes);
+            return;
+          }
+        }
+        // シンボル中央付近のみ蓄積(端12msガード)
+        const inSym = tRel - k*SYM_D;
+        if(inSym>0.012 && inSym<SYM_D-0.012){
+          for(let i=0;i<16;i++) acc[i]+=P[i];
+          accN++;
+        }
+        if(!strong){ weakHops++; if(weakHops>18) resetSearch(); }
+        else weakHops=0;
+        if(tRel>SYM_D*(NBYTES*2)+0.4) resetSearch();
+      }
+    }
+
+    return {
+      push(chunk){
+        for(let i=0;i<chunk.length;i++){
+          ring[rIdx]=chunk[i]; rIdx=(rIdx+1)%WIN; count++;
+          if(count>=WIN){ sinceHop++; if(sinceHop>=HOP){ sinceHop=0; analyze(); } }
+        }
+      },
+      mute(sec){ muted=true; muteUntil=hopTime+sec; resetSearch(); },
+      get time(){ return hopTime; }
+    };
+  }
+  return { DATA16, MARK_A, MARK_B, FREQS, buildSongSamples, songDuration, createDecoder, crc8, NBYTES };
+})();
+/*__CODEC_END__*/
+
+/* ペイロード: [K,ver, p,f,n,v, conv, hue, lang下位, lang上位, seed*4, name*2, crc]
+   ver 2 で langIdx を b[8],b[9] の16bitに拡張した(ver 1 では b[8] の8bitのみ、b[9]は未使用)。
+   バイト長17・歌の全長は ver 1 と同じ。旧版が受け取ると langIdx の上位が読めず別言語を指すが、
+   受信側は langIdx を保存するだけで表示に使っていないため実害は出ない。 */
+const PAYLOAD_VER = 2;
+function makePayload(g){
+  const b=new Uint8Array(17);
+  b[0]=0x4B; b[1]=PAYLOAD_VER;
+  const s=g.nut.p+g.nut.f+g.nut.n+g.nut.v+1e-6;
+  b[2]=clamp(Math.round(g.nut.p/s*255),0,255);
+  b[3]=clamp(Math.round(g.nut.f/s*255),0,255);
+  b[4]=clamp(Math.round(g.nut.n/s*255),0,255);
+  b[5]=clamp(Math.round(g.nut.v/s*255),0,255);
+  const li=clamp(g.langIdx|0,0,65535);
+  b[6]=clamp(g.conv|0,0,255); b[7]=g.hue&255; b[8]=li&255; b[9]=(li>>>8)&255;
+  b[10]=(g.seed>>>24)&255; b[11]=(g.seed>>>16)&255; b[12]=(g.seed>>>8)&255; b[13]=g.seed&255;
+  b[14]=(g.nameCode>>>8)&255; b[15]=g.nameCode&255;
+  b[16]=KiseijuCodec.crc8(b,16);
+  return b;
+}
+function parsePayload(b){
+  const seed=((b[10]<<24)|(b[11]<<16)|(b[12]<<8)|b[13])>>>0;
+  const nut={p:b[2],f:b[3],n:b[4],v:b[5]};
+  // ver 1 の歌は b[9] が常に0なので、そのまま16bitとして読んでも下位8bitに一致する。
+  const langIdx = b[1]>=2 ? ((b[9]<<8)|b[8]) : b[8];
+  return { seed, nut, conv:b[6], hue:b[7], langIdx, ver:b[1],
+           nameCode:(b[14]<<8)|b[15], name:nameFromCode((b[14]<<8)|b[15], nut) };
+}
+
+/* ================================================================
+   §3 なまえ・ことば
+================================================================ */
+const SYL = { p:["か","ご","と","ぐ","ぱ","て"], f:["さ","し","す","ふ","ぜ","しゅ"],
+              n:["も","にょ","む","ん","な","み"], v:["あ","お","い","え","う","や"] };
+function domClass(nut){ let best="v",bv=-1;
+  for(const c of CLASSES){ if(nut[c]>bv){bv=nut[c];best=c;} } return best; }
+function nameFromCode(code, nut){
+  const r=mulberry(code+7);
+  const d=domClass(nut);
+  const pool2=CLASSES.filter(c=>c!==d);
+  const c2=pool2[Math.floor(r()*pool2.length)];
+  const s1=SYL[d][Math.floor(r()*SYL[d].length)];
+  const s2=SYL[c2][Math.floor(r()*SYL[c2].length)];
+  const s3=r()<0.45? SYL[d][Math.floor(r()*SYL[d].length)] : "";
+  return s1+s2+s3;
+}
+function nearestLanguage(nut){
+  const s=nut.p+nut.f+nut.n+nut.v+1e-6;
+  const a=[nut.p/s,nut.f/s,nut.n/s,nut.v/s];
+  let best=0,bd=Infinity;
+  DATA.languages.forEach((L,i)=>{
+    let d=0; for(let k=0;k<4;k++) d+=Math.abs(a[k]-L.vec[k]);
+    if(d<bd){bd=d;best=i;}
+  });
+  return {idx:best, name:DATA.languages[best].name,
+          pct:Math.round(Math.exp(-bd/LANG_TAU)*100)};
+}
+
+/* ================================================================
+   §4 状態
+================================================================ */
+const S = {
+  booted:false, demo:false,
+  stage:"egg",                       // egg | beast
+  nut:{p:0,f:0,n:0,v:0}, conv:0, total:0,
+  seed:(Math.random()*0xFFFFFFFF)>>>0,
+  hue:(Math.random()*256)|0,
+  nameCode:(Math.random()*0xFFFF)|0,
+  name:"", langIdx:0, langName:"", langPct:0, born:0,
+  satiety:20, sleepUntil:0,
+  junk:0, speechRun:0, rally:0,
+  craving:"v", cravingDay:"", cravingFed:0,
+  contours:[], pearlKeys:[], friends:{}, blend:null,
+  landscape:true, still:true, walking:false,
+  listening:false, speechActive:false,
+  lastSubT:0, lastHumT:0, lastPearlT:0,
+  singingUntil:0, pendingInitiate:0,
+  enc:null, lastMet:{},
+};
+
+async function saveState(){
+  const o={v:2, stage:S.stage, nut:S.nut, conv:S.conv, total:S.total,
+    seed:S.seed, hue:S.hue, nameCode:S.nameCode, name:S.name,
+    langIdx:S.langIdx, langName:S.langName, langPct:S.langPct, born:S.born, satiety:S.satiety,
+    junk:S.junk, craving:S.craving, cravingDay:S.cravingDay, cravingFed:S.cravingFed,
+    contours:S.contours.slice(0,6), pearlKeys:S.pearlKeys.slice(-14),
+    friends:S.friends, blend:S.blend};
+  await Store.set("kiseiju-save", JSON.stringify(o));
+}
+async function loadState(){
+  const raw=await Store.get("kiseiju-save");
+  if(!raw) return false;
+  try{ const o=JSON.parse(raw);
+    Object.assign(S,{stage:o.stage,nut:o.nut,conv:o.conv||0,total:o.total||0,
+      seed:o.seed,hue:o.hue,nameCode:o.nameCode,name:o.name,langIdx:o.langIdx||0,
+      // v1のセーブには langName が無い。言語テーブルを差し替えると langIdx が別の言語を
+      // 指してしまうので、名前が無いものは孵化時の栄養から judgement をやり直す。
+      langName:o.langName||"",
+      langPct:o.langPct||0,born:o.born||0,satiety:o.satiety??20,junk:o.junk||0,
+      craving:o.craving||"v",cravingDay:o.cravingDay||"",cravingFed:o.cravingFed||0,
+      contours:o.contours||[],pearlKeys:o.pearlKeys||[],friends:o.friends||{},
+      blend:o.blend||null});
+    if(S.stage==="beast" && !S.langName){
+      const L=nearestLanguage(S.nut); S.langIdx=L.idx; S.langName=L.name; S.langPct=L.pct;
+    }
+    return true;
+  }catch(e){ return false; }
+}
+
+/* ================================================================
+   §5 オーディオ・エンジン
+================================================================ */
+let ctx=null, master=null, analyser=null, micStream=null, spn=null, decoder=null;
+const freqBuf=new Float32Array(1024), timeBuf=new Float32Array(2048);
+let prevMag=null;
+let pearlRing=null, pearlIdx=0, pearlRate=16000, pearlLen=0;
+
+async function initAudio(withMic){
+  ctx = new (window.AudioContext||window.webkitAudioContext)();
+  await ctx.resume();
+  master = ctx.createGain(); master.gain.value=0.6; master.connect(ctx.destination);
+  if(withMic){
+    micStream = await navigator.mediaDevices.getUserMedia({audio:{
+      echoCancellation:false, noiseSuppression:false, autoGainControl:true}});
+    const src=ctx.createMediaStreamSource(micStream);
+    analyser=ctx.createAnalyser(); analyser.fftSize=2048; analyser.smoothingTimeConstant=0.4;
+    src.connect(analyser);
+    spn=ctx.createScriptProcessor(2048,1,1);
+    src.connect(spn);
+    const sink=ctx.createGain(); sink.gain.value=0; spn.connect(sink); sink.connect(ctx.destination);
+    decoder=KiseijuCodec.createDecoder(ctx.sampleRate, onSongDecoded);
+    const ds=Math.max(1,Math.round(ctx.sampleRate/16000));
+    pearlRate=Math.round(ctx.sampleRate/ds);
+    pearlLen=pearlRate*4; pearlRing=new Float32Array(pearlLen);
+    spn.onaudioprocess=(e)=>{
+      const ch=e.inputBuffer.getChannelData(0);
+      decoder.push(ch);
+      for(let i=0;i<ch.length;i+=ds){ pearlRing[pearlIdx]=ch[i]; pearlIdx=(pearlIdx+1)%pearlLen; }
+    };
+    S.listening=true;
+  }
+}
+
+/* --- 特徴量tick(描画ループから毎フレーム) --- */
+const F = { rms:0, zcr:0, centroid:0, flat:0, flux:0, pitch:0,
+  seg:null, lastPlosiveT:0 };
+function audioTick(dt){
+  if(!analyser) return;
+  analyser.getFloatTimeDomainData(timeBuf);
+  analyser.getFloatFrequencyData(freqBuf);
+  let sum=0,z=0;
+  for(let i=0;i<timeBuf.length;i++){ const s=timeBuf[i]; sum+=s*s;
+    if(i>0 && (s>=0)!==(timeBuf[i-1]>=0)) z++; }
+  F.rms=Math.sqrt(sum/timeBuf.length);
+  F.zcr=z/timeBuf.length;
+  const sr=ctx.sampleRate, binHz=sr/analyser.fftSize;
+  let e=0, ce=0, ge=0, le=0, flux=0, n=0;
+  for(let i=2;i<freqBuf.length;i++){
+    const mag=Math.pow(10,freqBuf[i]/20);
+    const f=i*binHz;
+    e+=mag; ce+=mag*f;
+    ge+=Math.log(mag+1e-12); le+=mag; n++;
+    if(prevMag){ const d=mag-prevMag[i]; if(d>0) flux+=d; }
+  }
+  if(!prevMag) prevMag=new Float32Array(freqBuf.length);
+  for(let i=0;i<freqBuf.length;i++) prevMag[i]=Math.pow(10,freqBuf[i]/20);
+  F.centroid = e>1e-9 ? ce/e : 0;
+  F.flat = Math.exp(ge/n)/((le/n)+1e-12);
+  F.flux = flux;
+  // ピッチ(自己相関・簡易)
+  F.pitch=0;
+  if(F.rms>0.012){
+    let bestLag=0,bestC=0;
+    const minL=Math.floor(sr/380), maxL=Math.min(1000,Math.floor(sr/70));
+    for(let lag=minL;lag<maxL;lag+=2){
+      let c=0; for(let i=0;i<800;i++) c+=timeBuf[i]*timeBuf[i+lag];
+      if(c>bestC){bestC=c;bestLag=lag;}
+    }
+    if(bestC>0.28*sum*(800/timeBuf.length)) F.pitch=sr/bestLag;
+  }
+  classify(dt);
+}
+
+let plosCooldown=0, fricAcc=0, nasAcc=0, vowAcc=0;
+function classify(dt){
+  const t=now();
+  const speech = F.rms>0.014 && F.centroid>90;
+  S.speechActive = speech;
+  const asleep = t<S.sleepUntil;
+  if(asleep || S.satiety>=100){ segTick(speech,t); return; }
+
+  plosCooldown-=dt;
+  if(F.flux>2.2 && F.rms>0.03 && plosCooldown<=0){
+    plosCooldown=0.13; feed("p",1,t);
+  }
+  if(speech){
+    if(F.pitch===0 && F.zcr>0.17 && F.centroid>2600 && F.flat>0.25){
+      fricAcc+=dt; if(fricAcc>0.26){fricAcc=0; feed("f",1,t);} }
+    else if(F.pitch>60 && F.pitch<360 && F.centroid<950 && F.flat<0.22){
+      nasAcc+=dt; if(nasAcc>0.30){nasAcc=0; feed("n",1,t);} }
+    else if(F.pitch>60 && F.centroid>=850 && F.centroid<3200){
+      vowAcc+=dt; if(vowAcc>0.30){vowAcc=0; feed("v",1,t);} }
+    S.speechRun+=dt;
+  } else {
+    S.speechRun=Math.max(0,S.speechRun-dt*2);
+  }
+  segTick(speech,t);
+  // ジャンク: 3分ラリー無し連続発話
+  if(S.speechRun>150 && S.rally===0){ S.junk=Math.min(1,S.junk+dt*0.02); }
+  else S.junk=Math.max(0,S.junk-dt*0.01);
+}
+
+/* 会話ラリー検出(声区切り+ピッチ帯の交替) */
+let segPitch=[], segStart=0, lastSegEnd=0, lastSegPitch=0, lastContour=[];
+function segTick(speech,t){
+  if(speech){
+    if(!F.seg){ F.seg=true; segStart=t; segPitch.length=0; }
+    if(F.pitch>0) segPitch.push(F.pitch);
+  } else if(F.seg){
+    F.seg=false;
+    const dur=(t-segStart)/1000;
+    if(segPitch.length>4){
+      const sorted=segPitch.slice().sort((a,b)=>a-b);
+      const med=sorted[sorted.length>>1];
+      const gap=(segStart-lastSegEnd)/1000;
+      if(lastSegPitch>0 && gap>0.15 && gap<1.8 && Math.abs(med-lastSegPitch)>26){
+        S.rally++; feed("c",1,t);
+      }
+      lastSegPitch=med; lastSegEnd=t;
+      // 節回し採取
+      if(dur>0.5 && dur<1.8){
+        const mn=Math.min(...segPitch), mx=Math.max(...segPitch);
+        if(mx-mn>28){
+          const c=[]; for(let i=0;i<16;i++)
+            c.push(Math.round(segPitch[Math.floor(i*segPitch.length/16)]));
+          S.contours.unshift(c); S.contours=S.contours.slice(0,6);
+        }
+      }
+    } else lastSegEnd=t;
+  }
+  if(t-lastSegEnd>25000){ S.rally=0; lastSegPitch=0; }
+}
+
+/* --- 摂食 --- */
+function feed(cls,units,t){
+  if(S.walking && cls!==S.craving && cls!=="c"){ /* 散歩中も食べるが控えめ */ }
+  if(cls==="c"){
+    S.conv=Math.min(255,S.conv+3);
+    for(const c of CLASSES) S.nut[c]+=0.5;
+    S.total+=2; S.satiety=Math.min(100,S.satiety+1.4);
+    spawnGlyph("v"); spawnGlyph("n");
+    if(Math.random()<0.3) say("らりー……おいしい");
+    if(S.rally>0 && S.rally%5===0) tryPearl("かいわの真珠");
+  } else {
+    const first = S.nut[cls]===0;
+    S.nut[cls]+=units; S.total+=units;
+    S.satiety=Math.min(100,S.satiety+0.5);
+    spawnGlyph(cls);
+    if(cls===S.craving){ S.cravingFed++; if(S.cravingFed===15){
+      say("きょうの ごちそう…！"); tryPearl("ごちそうの真珠"); } }
+    if(first && S.stage==="beast") tryPearl("はじめての "+CLASS_JA[cls]);
+    if(S.walking){ walkPulse(); }
+  }
+  if(S.stage==="egg") checkHatch();
+  if(S.satiety>=100 && S.stage==="beast"){
+    S.sleepUntil=now()+15*60*1000; say("おなか いっぱい……"); }
+}
+
+/* --- 真珠(唯一のこる録音) --- */
+async function tryPearl(label){
+  const t=now();
+  if(t-S.lastPearlT<45000 || !pearlRing) return;
+  S.lastPearlT=t;
+  const n=Math.min(pearlLen, pearlRate*3);
+  const buf=new Float32Array(n);
+  for(let i=0;i<n;i++) buf[i]=pearlRing[(pearlIdx+pearlLen-n+i)%pearlLen];
+  const wav=encodeWav(buf,pearlRate);
+  const key="kiseiju-pearl-"+t;
+  const b64="data:audio/wav;base64,"+arrBufToB64(wav);
+  await Store.set(key, JSON.stringify({t,label,src:b64}));
+  S.pearlKeys.push(key); if(S.pearlKeys.length>14){
+    const old=S.pearlKeys.shift(); Store.del(old); }
+  toast("真珠がうまれた — "+label);
+  saveState();
+}
+function encodeWav(f32,rate){
+  const n=f32.length, buf=new ArrayBuffer(44+n*2), dv=new DataView(buf);
+  const ws=(o,s)=>{for(let i=0;i<s.length;i++)dv.setUint8(o+i,s.charCodeAt(i));};
+  ws(0,"RIFF"); dv.setUint32(4,36+n*2,true); ws(8,"WAVE"); ws(12,"fmt ");
+  dv.setUint32(16,16,true); dv.setUint16(20,1,true); dv.setUint16(22,1,true);
+  dv.setUint32(24,rate,true); dv.setUint32(28,rate*2,true);
+  dv.setUint16(32,2,true); dv.setUint16(34,16,true); ws(36,"data");
+  dv.setUint32(40,n*2,true);
+  for(let i=0;i<n;i++){ const s=clamp(f32[i],-1,1);
+    dv.setInt16(44+i*2, s<0?s*0x8000:s*0x7FFF, true); }
+  return buf;
+}
+function arrBufToB64(ab){ const u8=new Uint8Array(ab); let s="";
+  for(let i=0;i<u8.length;i+=0x8000)
+    s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));
+  return btoa(s); }
+
+/* ================================================================
+   §6 こえ(バブリング合成)・節回しハミング
+================================================================ */
+function beastF0(g){ return 150 + ((g.hue*37)%120); }
+function speak(genome, opts){
+  if(!ctx) return; const o=opts||{};
+  const t0=ctx.currentTime+(o.delay||0);
+  const g=ctx.createGain(); g.gain.value=0; g.connect(master);
+  const f0=beastF0(genome)*(o.pitchMul||1);
+  const s=genome.nut.p+genome.nut.f+genome.nut.n+genome.nut.v+1e-6;
+  const w=[genome.nut.p/s,genome.nut.f/s,genome.nut.n/s,genome.nut.v/s];
+  const r=mulberry((genome.seed^now())>>>0);
+  let t=t0; const ns=4+Math.floor(r()*4);
+  for(let i=0;i<ns;i++){
+    const x=r(); let cls=3, acc2=0;
+    for(let k=0;k<4;k++){ acc2+=w[k]; if(x<acc2){cls=k;break;} }
+    const dur=0.09+r()*0.13;
+    if(cls===0){ // 破裂: ノイズバースト
+      const nb=noiseBurst(0.03,3.0); nb.gain.connect(g);
+      nb.src.start(t); nb.src.stop(t+0.05);
+      env(nb.gain.gain,t,0.002,0.03,0.9);
+    } else if(cls===1){ // 摩擦
+      const nb=noiseBurst(dur,1.0); const bp=ctx.createBiquadFilter();
+      bp.type="bandpass"; bp.frequency.value=3000+r()*2500; bp.Q.value=1.1;
+      nb.gain.disconnect(); nb.gain.connect(bp); bp.connect(g);
+      nb.src.start(t); nb.src.stop(t+dur+0.02);
+      env(nb.gain.gain,t,0.01,dur,0.5);
+    } else if(cls===2){ // 鼻音
+      const os=ctx.createOscillator(); os.type="sine";
+      os.frequency.setValueAtTime(f0*(0.9+r()*0.2),t);
+      const gg=ctx.createGain(); gg.gain.value=0; os.connect(gg); gg.connect(g);
+      os.start(t); os.stop(t+dur+0.03);
+      env(gg.gain,t,0.02,dur,0.55);
+    } else { // 母音: フォルマント二峰
+      const VOW=[[730,1090],[520,920],[270,2290],[390,1990],[300,870]];
+      const fm=VOW[Math.floor(r()*VOW.length)];
+      const os=ctx.createOscillator(); os.type="sawtooth";
+      os.frequency.setValueAtTime(f0*(0.95+r()*0.12),t);
+      os.frequency.linearRampToValueAtTime(f0*(0.9+r()*0.25),t+dur);
+      const gg=ctx.createGain(); gg.gain.value=0;
+      const b1=ctx.createBiquadFilter(); b1.type="bandpass"; b1.frequency.value=fm[0]; b1.Q.value=5;
+      const b2=ctx.createBiquadFilter(); b2.type="bandpass"; b2.frequency.value=fm[1]; b2.Q.value=7;
+      os.connect(b1); os.connect(b2); b1.connect(gg); b2.connect(gg); gg.connect(g);
+      os.start(t); os.stop(t+dur+0.04);
+      env(gg.gain,t,0.02,dur,0.8);
+    }
+    t+=dur+0.02+r()*0.05;
+  }
+  g.gain.setValueAtTime(0.9,t0);
+  return t-t0;
+}
+function env(param,t,att,dur,peak){
+  param.setValueAtTime(0,t);
+  param.linearRampToValueAtTime(peak,t+att);
+  param.setValueAtTime(peak,t+Math.max(att,dur-0.03));
+  param.linearRampToValueAtTime(0,t+dur+0.03);
+}
+function noiseBurst(dur,gain){
+  const n=Math.ceil(ctx.sampleRate*(dur+0.1));
+  const b=ctx.createBuffer(1,n,ctx.sampleRate);
+  const d=b.getChannelData(0);
+  for(let i=0;i<n;i++) d[i]=(Math.random()*2-1);
+  const src=ctx.createBufferSource(); src.buffer=b;
+  const g=ctx.createGain(); g.gain.value=0; src.connect(g);
+  return {src,gain:g,g:gain};
+}
+function humContour(){
+  if(!ctx || S.contours.length===0) return;
+  const c=S.contours[Math.floor(Math.random()*S.contours.length)];
+  const t0=ctx.currentTime+0.05, dur=1.1;
+  const os=ctx.createOscillator(); os.type="sine";
+  const gg=ctx.createGain(); gg.gain.value=0;
+  const lp=ctx.createBiquadFilter(); lp.type="lowpass"; lp.frequency.value=900;
+  os.connect(lp); lp.connect(gg); gg.connect(master);
+  const base=beastF0({hue:S.hue,nut:S.nut,seed:S.seed});
+  const med=c.reduce((a,b)=>a+b,0)/c.length;
+  for(let i=0;i<c.length;i++){
+    os.frequency.linearRampToValueAtTime(base*(c[i]/med), t0+dur*i/c.length);
+  }
+  env(gg.gain,t0,0.06,dur,0.5);
+  os.start(t0); os.stop(t0+dur+0.1);
+  say("ん、んー……♪");
+}
+
+/* ================================================================
+   §7 うたう・きく(同席マルチ)
+================================================================ */
+function singGreeting(){
+  if(!ctx || S.stage!=="beast") return;
+  const g={nut:S.nut,conv:S.conv,hue:S.hue,langIdx:S.langIdx,seed:S.seed,nameCode:S.nameCode};
+  const bytes=makePayload(g);
+  const sm=KiseijuCodec.buildSongSamples(bytes, ctx.sampleRate);
+  const buf=ctx.createBuffer(1,sm.length,ctx.sampleRate);
+  buf.getChannelData(0).set(sm);
+  const src=ctx.createBufferSource(); src.buffer=buf;
+  const gg=ctx.createGain(); gg.gain.value=0.95;
+  src.connect(gg); gg.connect(master);
+  const dur=sm.length/ctx.sampleRate;
+  if(decoder) decoder.mute(dur+0.5);
+  src.start();
+  S.singingUntil=now()+dur*1000;
+  S.pendingInitiate=now()+15000;
+  say("〜〜♪ (あいさつのうた)");
+}
+function onSongDecoded(bytes){
+  const f=parsePayload(bytes);
+  if(f.seed===S.seed) return;
+  const t=now();
+  if(S.lastMet[f.seed] && t-S.lastMet[f.seed]<120000) return;
+  S.lastMet[f.seed]=t;
+  const initiated = S.pendingInitiate>t;
+  S.pendingInitiate=0;
+  if(!initiated && t>S.singingUntil){
+    setTimeout(()=>singGreeting(), 900+Math.random()*900);
+  }
+  setTimeout(()=>startEncounter(f, initiated), initiated?600:2600);
+}
+
+/* --- 訪問シークエンス --- */
+function startEncounter(friend, initiated){
+  if(S.enc) return;
+  S.enc={friend, t0:performance.now(), phase:0, gx:-0.2, gy:0.5, snapped:false};
+  toast("「"+friend.name+"」が あそびにきた");
+  const key="s"+friend.seed.toString(16);
+  const rec=S.friends[key]||{name:friend.name,count:0,nut:friend.nut,hue:friend.hue,
+    langIdx:friend.langIdx,seed:friend.seed,nameCode:friend.nameCode};
+  rec.count++; rec.lastT=now(); rec.nut=friend.nut; S.friends[key]=rec;
+  // 二重唱
+  setTimeout(()=>{ speak({nut:S.nut,hue:S.hue,seed:S.seed}); say("いっしょに うたう…"); },2600);
+  setTimeout(()=>{ speak(friend,{pitchMul:1.5}); },3800);
+  // おもいで自動撮影
+  setTimeout(async ()=>{
+    if(S.enc && !S.enc.snapped){ S.enc.snapped=true;
+      await snapshotMemory("「"+S.name+"」と「"+friend.name+"」");
+      toast("おもいでに のこした"); }
+  },6200);
+  // おすそわけ
+  setTimeout(()=>{
+    const d=domClass(friend.nut); S.nut[d]+=18; S.total+=18;
+    toast("おすそわけ: "+CLASS_JA[d]+" をもらった");
+    if(rec.count%3===0){
+      S.blend={nut:friend.nut,hue:friend.hue};
+      toast("つぎの卵に、この子のおもかげが宿る");
+    }
+    saveState();
+  },9000);
+  // 帰る
+  setTimeout(()=>{ if(S.enc) S.enc.phase=2; },70000);
+  setTimeout(()=>{ S.enc=null; say("また、あおうね"); },78000);
+}
+
+async function snapshotMemory(names){
+  try{
+    const w=720, h=Math.round(720*cv.height/cv.width);
+    const off=document.createElement("canvas"); off.width=w; off.height=h+54;
+    const o=off.getContext("2d");
+    o.drawImage(cv,0,0,w,h);
+    o.fillStyle="#0B1326"; o.fillRect(0,h,w,54);
+    o.fillStyle="#93A0B8"; o.font="13px 'Hiragino Mincho ProN',serif";
+    const d=new Date();
+    o.fillText(names+"　　"+d.getFullYear()+"."+(d.getMonth()+1)+"."+d.getDate(), 18, h+33);
+    o.fillStyle="#8FE3CF"; o.fillText("寄声獣", w-72, h+33);
+    const url=off.toDataURL("image/jpeg",0.72);
+    const key="kiseiju-mem-"+now();
+    await Store.set(key, JSON.stringify({t:now(), names, src:url}));
+    const keys=await Store.list("kiseiju-mem-");
+    if(keys.length>40) await Store.del(keys[0]);
+  }catch(e){}
+}
+
+/* ================================================================
+   §8 卵・孵化・たんじょう
+================================================================ */
+function checkHatch(){
+  let met=0; for(const c of CLASSES) if(S.nut[c]>=QUOTA) met++;
+  if(met>=3 && S.total>=QUOTA_TOTAL) hatch();
+}
+function hatch(){
+  S.stage="beast"; S.born=now();
+  S.name=nameFromCode(S.nameCode,S.nut);
+  const L=nearestLanguage(S.nut);
+  S.langIdx=L.idx; S.langName=L.name; S.langPct=L.pct;
+  $("btnSing").disabled=false;
+  say("……ぱき。");
+  setTimeout(()=>say("「"+S.name+"」が うまれた"),2500);
+  setTimeout(()=>say("この子のことばは、"+L.name+"に "+L.pct+"% 似ています"),6000);
+  setTimeout(()=>{ speak({nut:S.nut,hue:S.hue,seed:S.seed}); },9000);
+  tryPearl("たんじょうの真珠");
+  saveState();
+}
+function hatchProgress(){
+  let met=0; for(const c of CLASSES) met+=clamp(S.nut[c]/QUOTA,0,1);
+  return clamp(0.5*met/4 + 0.5*clamp(S.total/QUOTA_TOTAL,0,1),0,1);
+}
+
+/* ================================================================
+   §9 えがく
+================================================================ */
+const cv=$("cv"), g2=cv.getContext("2d");
+let W=0,H=0,DPR=1;
+function resize(){
+  DPR=Math.min(2,window.devicePixelRatio||1);
+  W=window.innerWidth; H=window.innerHeight;
+  cv.width=W*DPR; cv.height=H*DPR;
+  cv.style.width=W+"px"; cv.style.height=H+"px";
+  g2.setTransform(DPR,0,0,DPR,0,0);
+}
+window.addEventListener("resize",resize); resize();
+
+const glyphs=[];
+function spawnGlyph(cls){
+  const set=DATA.glyphs[cls]||DATA.glyphs.v;
+  const ch=set[Math.floor(Math.random()*set.length)];
+  const side=Math.random()<0.5;
+  glyphs.push({ch, x:side?-20:W+20, y:H*(0.25+Math.random()*0.4),
+    t:0, dur:1.4+Math.random()*0.6, cls});
+  if(glyphs.length>26) glyphs.shift();
+}
+
+let bob=0, blink=0, mouthAmp=0;
+function drawScene(ts,dt){
+  bob+=dt;
+  // 水
+  const grd=g2.createLinearGradient(0,0,0,H);
+  grd.addColorStop(0,"#17324E"); grd.addColorStop(1,"#0C1424");
+  g2.fillStyle=grd; g2.fillRect(0,0,W,H);
+  // 塵
+  g2.fillStyle="rgba(231,236,244,0.16)";
+  const rr=mulberry(42);
+  for(let i=0;i<24;i++){
+    const x=rr()*W, y=rr()*H*0.8;
+    g2.fillRect(x,(y+ts*0.004*(10+rr()*20))%H,1.4,1.4);
+  }
+  // 砂と真珠
+  g2.fillStyle="#1B2742";
+  g2.beginPath(); g2.moveTo(0,H-34);
+  g2.quadraticCurveTo(W*0.25,H-52,W*0.5,H-38);
+  g2.quadraticCurveTo(W*0.75,H-24,W,H-40);
+  g2.lineTo(W,H); g2.lineTo(0,H); g2.closePath(); g2.fill();
+  const np=Math.min(6,S.pearlKeys.length);
+  for(let i=0;i<np;i++){
+    const px=W*0.18+i*W*0.62/Math.max(1,np-1||1), py=H-30+((i*37)%10);
+    const pg=g2.createRadialGradient(px-2,py-2,1,px,py,7);
+    pg.addColorStop(0,"#fff"); pg.addColorStop(0.5,"#EFE6D8"); pg.addColorStop(1,"#c9bda6");
+    g2.fillStyle=pg; g2.beginPath(); g2.arc(px,py,6,0,7); g2.fill();
+  }
+  // 音素字の粒
+  g2.font="16px Georgia,serif";
+  for(let i=glyphs.length-1;i>=0;i--){
+    const p=glyphs[i]; p.t+=dt;
+    const k=clamp(p.t/p.dur,0,1);
+    const tx=W/2+(S.stage==="beast"?0:0), ty=H*0.5;
+    const x=lerp(p.x,tx,k*k), y=lerp(p.y,ty,k)-Math.sin(k*Math.PI)*24;
+    g2.fillStyle="rgba(231,236,244,"+(0.85*(1-k*k))+")";
+    g2.fillText(p.ch,x,y);
+    if(k>=1) glyphs.splice(i,1);
+  }
+  if(S.stage==="egg") drawEgg(W/2,H*0.52,ts);
+  else {
+    const sw=Math.sin(bob*0.6)*W*0.02;
+    drawBeast(g2, W/2+sw, H*0.5+Math.sin(bob*0.9)*8,
+      Math.min(W,H)*0.115, {nut:S.nut,hue:S.hue}, ts, true);
+    if(S.enc) drawGuest(ts);
+  }
+  drawVignette();
+}
+function drawVignette(){
+  const v=g2.createRadialGradient(W/2,H/2,Math.min(W,H)*0.35,W/2,H/2,Math.max(W,H)*0.75);
+  v.addColorStop(0,"rgba(0,0,0,0)"); v.addColorStop(1,"rgba(2,4,10,0.55)");
+  g2.fillStyle=v; g2.fillRect(0,0,W,H);
+}
+function drawEgg(cx,cy,ts){
+  const p=hatchProgress();
+  const rx=64+p*8, ry=80+p*8;
+  g2.save();
+  g2.translate(cx,cy+Math.sin(ts*0.001)*4);
+  g2.fillStyle="#1B2A47"; g2.strokeStyle="#2E3F63"; g2.lineWidth=2.5;
+  g2.beginPath(); g2.ellipse(0,0,rx,ry,0,0,7); g2.fill(); g2.stroke();
+  // 食事のマーブル
+  const draws=[["p","#E2836F"],["f","#8FE3CF"],["n","#EFE6D8"],["v","#A9C6E8"]];
+  draws.forEach((d,di)=>{
+    const amt=clamp(S.nut[d[0]]/QUOTA,0,1);
+    if(amt<=0.02) return;
+    g2.strokeStyle=d[1]; g2.globalAlpha=0.30+amt*0.35; g2.lineWidth=3;
+    const yy=-40+di*26;
+    g2.beginPath();
+    g2.moveTo(-rx*0.62,yy);
+    g2.quadraticCurveTo(-rx*0.2,yy+12*Math.sin(di+1), rx*0.15*amt+2,yy-6);
+    g2.quadraticCurveTo(rx*0.4,yy+10, rx*0.62*amt,yy+4);
+    g2.stroke();
+    g2.globalAlpha=1;
+  });
+  // 字の透け
+  g2.fillStyle="rgba(231,236,244,0.5)"; g2.font="15px Georgia,serif";
+  CLASSES.forEach((c,i)=>{ if(S.nut[c]>QUOTA*0.4)
+    g2.fillText(DATA.glyphs[c][0], -30+((i*31)%60), -20+((i*47)%52)); });
+  // ひび
+  if(p>0.85){
+    g2.strokeStyle="#DFFCF3"; g2.lineWidth=3; g2.lineCap="round";
+    g2.beginPath(); g2.moveTo(-26,-8); g2.lineTo(-8,2); g2.lineTo(-18,16);
+    g2.lineTo(4,22); g2.stroke();
+    g2.fillStyle="rgba(143,227,207,0.18)";
+    g2.beginPath(); g2.arc(-8,8,20,0,7); g2.fill();
+  }
+  // ハイライト
+  g2.fillStyle="rgba(231,236,244,0.07)";
+  g2.beginPath(); g2.ellipse(-rx*0.35,-ry*0.4,13,20,0,0,7); g2.fill();
+  g2.restore();
+}
+
+function beastColors(genome){
+  const s=genome.nut.p+genome.nut.f+genome.nut.n+genome.nut.v+1e-6;
+  const w={p:genome.nut.p/s,f:genome.nut.f/s,n:genome.nut.n/s,v:genome.nut.v/s};
+  let h=165+((genome.hue-128)/128)*40 - w.p*95 + w.n*18;
+  const sat=clamp(62-(S.junk*25),25,70), li=72;
+  return {w, body:"hsl("+Math.round(h)+","+sat+"%,"+li+"%)",
+    dark:"hsl("+Math.round(h)+","+sat+"%,40%)"};
+}
+function drawBeast(c, cx, cy, R, genome, ts, isSelf){
+  const {w, body, dark}=beastColors(genome);
+  const asleep = isSelf && now()<S.sleepUntil;
+  const wdt=R*(1+0.4*w.n), hgt=R*(1.05-0.12*w.n);
+  c.save(); c.translate(cx,cy);
+  c.shadowColor=body; c.shadowBlur=8+40*w.v;
+  // からだ(釣鐘+ほたて縁)
+  c.fillStyle=body; c.globalAlpha=0.94;
+  c.beginPath();
+  c.moveTo(-wdt,0);
+  c.quadraticCurveTo(-wdt,-hgt,0,-hgt);
+  c.quadraticCurveTo(wdt,-hgt,wdt,0);
+  c.quadraticCurveTo(wdt*0.5,-hgt*0.23,0,0);
+  c.quadraticCurveTo(-wdt*0.5,-hgt*0.23,-wdt,0);
+  c.closePath(); c.fill();
+  c.shadowBlur=0; c.globalAlpha=1;
+  // とげ(破裂音)
+  const spikes=Math.round(w.p*7);
+  c.fillStyle="#E2836F";
+  for(let i=0;i<spikes;i++){
+    const t=(i+1)/(spikes+1), ang=Math.PI*(1-t);
+    const bx=Math.cos(ang)*wdt*0.92, by=-Math.abs(Math.sin(ang))*hgt*0.92;
+    const nx=Math.cos(ang), ny=-Math.abs(Math.sin(ang));
+    c.beginPath();
+    c.moveTo(bx-ny*6,by+nx*6); c.lineTo(bx+nx*R*0.32,by+ny*R*0.32);
+    c.lineTo(bx+ny*6,by-nx*6); c.closePath(); c.fill();
+  }
+  // けば(摩擦音)
+  const fr=Math.round(w.f*11);
+  c.strokeStyle="#A9C6E8"; c.lineWidth=1.6; c.globalAlpha=0.75; c.lineCap="round";
+  for(let i=0;i<fr;i++){
+    const t=i/(fr||1), side=i%2?1:-1;
+    const bx=side*wdt*(0.75+0.2*Math.sin(i)), by=-hgt*(0.2+0.6*t);
+    c.beginPath(); c.moveTo(bx,by);
+    c.lineTo(bx+side*R*0.28, by-R*0.1+Math.sin(ts*0.003+i)*4);
+    c.stroke();
+  }
+  c.globalAlpha=1;
+  // め
+  blink-= 1/60; if(blink<-3-Math.random()*3) blink=0.14;
+  const ey=-hgt*0.45, ex=wdt*0.36;
+  c.fillStyle="#0C1424"; c.strokeStyle="#0C1424"; c.lineWidth=2.6; c.lineCap="round";
+  const happy = w.n>0.4;
+  if(asleep || happy || blink>0){
+    c.beginPath(); c.moveTo(-ex-5,ey); c.quadraticCurveTo(-ex,ey+5,-ex+5,ey); c.stroke();
+    c.beginPath(); c.moveTo(ex-5,ey); c.quadraticCurveTo(ex,ey+5,ex+5,ey); c.stroke();
+  } else {
+    c.beginPath(); c.arc(-ex,ey,R*0.055+2,0,7); c.fill();
+    c.beginPath(); c.arc(ex,ey,R*0.055+2,0,7); c.fill();
+  }
+  // くち
+  mouthAmp=lerp(mouthAmp, (isSelf&&S.speechActive)?1:0, 0.15);
+  c.fillStyle="rgba(12,20,36,0.8)";
+  c.beginPath();
+  c.ellipse(0,-hgt*0.2, R*0.06+mouthAmp*R*0.06, R*0.05+mouthAmp*R*0.10, 0,0,7);
+  c.fill();
+  // あし
+  c.strokeStyle=body; c.globalAlpha=0.55; c.lineWidth=R*0.06; c.lineCap="round";
+  for(let i=-1;i<=1;i++){
+    c.beginPath(); c.moveTo(i*wdt*0.4, -4);
+    c.quadraticCurveTo(i*wdt*0.4+Math.sin(ts*0.002+i)*8, R*0.35,
+      i*wdt*0.4+i*10+Math.sin(ts*0.0025+i)*10, R*0.6);
+    c.stroke();
+  }
+  c.globalAlpha=1;
+  c.restore();
+}
+function drawGuest(ts){
+  const e=S.enc; if(!e) return;
+  const el=(performance.now()-e.t0)/1000;
+  let tx;
+  if(e.phase===2){ tx=1.25; e.gx=lerp(e.gx,tx,0.008); }
+  else { tx=0.72; e.gx=lerp(e.gx,tx,0.012); }
+  e.gy=0.5+Math.sin(el*0.8)*0.03;
+  drawBeast(g2, W*e.gx, H*e.gy, Math.min(W,H)*0.10,
+    {nut:e.friend.nut, hue:e.friend.hue, seed:e.friend.seed}, ts, false);
+}
+
+/* ================================================================
+   §10 せりふ(内容は自前生成 — 聞いた発話の復唱はしない)
+================================================================ */
+const LINES = {
+  eggIdle:["……(からのなかで、きいている)","こつ、こつ。","まだ、ことばをしらない。"],
+  firstTaste:{p:"かちっ……はじめてたべた",f:"さらさら……はじめてたべた",
+    n:"もにょ……はじめてたべた",v:"あー……はじめてたべた"},
+  idle:["みずが しずか。","だれか、はなして。","きょうの おとは、どんなあじ?"],
+  junk:["……ひとりごとの おと、おおい。","なまの こえが たべたい。"],
+  night:["よる。ねむい。","おやすみの じかん。"],
+};
+function say(t){
+  const el=$("subtitle"); el.textContent=t; el.classList.add("show");
+  S.lastSubT=now();
+  clearTimeout(say._t); say._t=setTimeout(()=>el.classList.remove("show"),4200);
+}
+function toast(t){
+  const el=$("toast"); el.textContent=t; el.classList.add("show");
+  clearTimeout(toast._t); toast._t=setTimeout(()=>el.classList.remove("show"),3200);
+}
+let idleTalkT=0;
+function talkTick(dt){
+  idleTalkT+=dt;
+  const t=now();
+  if(t-S.lastSubT<9000) return;
+  if(idleTalkT>18+Math.random()*20){
+    idleTalkT=0;
+    const hr=new Date().getHours();
+    if(S.stage==="egg"){ say(LINES.eggIdle[(Math.random()*LINES.eggIdle.length)|0]); return; }
+    if(t<S.sleepUntil || hr>=23 || hr<6){ say(LINES.night[(Math.random()*2)|0]); return; }
+    if(S.junk>0.5){ say(LINES.junk[(Math.random()*2)|0]); return; }
+    if(S.contours.length && t-S.lastHumT>200000){ S.lastHumT=t; humContour(); return; }
+    if(Math.random()<0.35 && S.stage==="beast"){ speak({nut:S.nut,hue:S.hue,seed:S.seed}); }
+    say(LINES.idle[(Math.random()*LINES.idle.length)|0]);
+  }
+}
+
+/* ================================================================
+   §11 儀式(横向き・静止)/ さんぽ / よる
+================================================================ */
+let stillMag=0;
+function setupSensors(){
+  const mq=window.matchMedia("(orientation: landscape)");
+  const upd=()=>{ S.landscape=mq.matches; gateCheck(); };
+  mq.addEventListener? mq.addEventListener("change",upd): mq.addListener(upd);
+  upd();
+  window.addEventListener("devicemotion",(e)=>{
+    const a=e.accelerationIncludingGravity; if(!a) return;
+    const m=Math.abs((a.x||0))+Math.abs((a.y||0))+Math.abs((a.z||0));
+    stillMag=stillMag*0.9+Math.abs(m-9.8)*0.1*3;
+    S.still=stillMag<2.2;
+  });
+}
+function gateCheck(){
+  const gate=$("gate");
+  if(!S.booted){ gate.classList.add("hidden"); return; }
+  if(!S.landscape && !S.walking){ gate.classList.remove("hidden"); }
+  else gate.classList.add("hidden");
+}
+function walkPulse(){
+  const d=$("walkDot"); d.classList.add("pulse");
+  chime(); setTimeout(()=>d.classList.remove("pulse"),600);
+}
+function chime(){
+  if(!ctx) return;
+  const t=ctx.currentTime;
+  const os=ctx.createOscillator(); os.type="triangle"; os.frequency.value=1244.5;
+  const gg=ctx.createGain(); gg.gain.value=0;
+  os.connect(gg); gg.connect(master);
+  env(gg.gain,t,0.01,0.5,0.3); os.start(t); os.stop(t+0.6);
+}
+let wakeLock=null;
+async function setWalking(on){
+  S.walking=on;
+  $("walk").classList.toggle("on",on);
+  gateCheck();
+  if(on){ try{ wakeLock=await navigator.wakeLock.request("screen"); }catch(e){}
+    toast("さんぽ — 画面を見ずに、あるいてね"); }
+  else { try{ wakeLock&&wakeLock.release(); }catch(e){} wakeLock=null; }
+}
+$("walk").addEventListener("click",()=>setWalking(false));
+
+/* ================================================================
+   §12 メニュー
+================================================================ */
+const menu=$("menu"), menuBody=$("menuBody");
+let curTab="kono";
+$("btnMenu").onclick=()=>{ menu.classList.add("open"); renderMenu(); };
+$("btnMenuClose").onclick=()=>menu.classList.remove("open");
+document.querySelectorAll("#tabs button").forEach(b=>{
+  b.onclick=()=>{ curTab=b.dataset.tab;
+    document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("on",x===b));
+    renderMenu(); };
+});
+async function renderMenu(){
+  if(curTab==="kono"){
+    const L={name: S.langName || (DATA.languages[S.langIdx]||{name:"?"}).name};
+    let html="";
+    if(S.stage==="egg"){
+      html+="<h4>たまご</h4><p>孵化まで — "+Math.round(hatchProgress()*100)+"%</p>";
+      for(const c of CLASSES) html+="<p>"+CLASS_JA[c]+"　"+Math.min(QUOTA,Math.round(S.nut[c]))+" / "+QUOTA+"</p>";
+      html+="<p style='color:var(--moya)'>3種類の栄養と、じゅうぶんな量で孵ります。<br>会話のラリーは、ぜんぶの栄養になります。</p>";
+    } else {
+      html+="<h4>「"+S.name+"」</h4>";
+      html+="<p>ことば: "+L.name+" に "+S.langPct+"% 似ている</p>";
+      html+="<p>まんぷく: "+Math.round(S.satiety)+"%　　らりー: "+S.rally+"</p>";
+      html+="<p>きょうの ごちそう: "+CLASS_JA[S.craving]+"</p>";
+      for(const c of CLASSES) html+="<p>"+CLASS_JA[c]+"　"+Math.round(S.nut[c])+"</p>";
+    }
+    html+="<button class='rowBtn' id='mSnap'>いまを おもいでに のこす</button>";
+    menuBody.innerHTML=html;
+    $("mSnap").onclick=async()=>{ await snapshotMemory("「"+(S.name||"たまご")+"」のいま");
+      toast("おもいでに のこした"); };
+  }
+  else if(curTab==="omoide"){
+    const keys=(await Store.list("kiseiju-mem-")).reverse();
+    if(!keys.length){ menuBody.innerHTML="<p>まだ、おもいでは ありません。<br>ふたりの獣が であったとき、じどうで のこります。</p>"; return; }
+    let html="<div class='memGrid'>";
+    for(const k of keys.slice(0,24)){
+      const raw=await Store.get(k); if(!raw) continue;
+      try{ const m=JSON.parse(raw);
+        html+="<div><img src='"+m.src+"'><div class='cap'>"+m.names+"</div></div>";
+      }catch(e){}
+    }
+    html+="</div>";
+    menuBody.innerHTML=html;
+  }
+  else if(curTab==="shinju"){
+    if(!S.pearlKeys.length){ menuBody.innerHTML="<p>真珠は まだ ありません。<br>とくべつな瞬間の数秒だけが、真珠として のこります。</p>"; return; }
+    let html="<p style='color:var(--moya)'>唯一のこる録音。とくべつな数秒。</p>";
+    for(const k of S.pearlKeys.slice().reverse()){
+      const pd=new Date(+k.slice(14));
+      const ds=pd.getFullYear()+"."+(pd.getMonth()+1)+"."+pd.getDate()+" "+pd.getHours()+":"+String(pd.getMinutes()).padStart(2,"0");
+      html+="<button class='rowBtn' data-k='"+k+"'><span class='pearlDot'></span>さいせいする<small>"+ds+"</small></button>";
+    }
+    menuBody.innerHTML=html;
+    menuBody.querySelectorAll("[data-k]").forEach(b=>{
+      b.onclick=async()=>{ const raw=await Store.get(b.dataset.k); if(!raw)return;
+        try{ const p=JSON.parse(raw);
+          const res=await fetch(p.src); const ab=await res.arrayBuffer();
+          const buf=await ctx.decodeAudioData(ab);
+          const src=ctx.createBufferSource(); src.buffer=buf; src.connect(master); src.start();
+          b.querySelector("small").textContent=p.label;
+        }catch(e){} };
+    });
+  }
+  else if(curTab==="deatta"){
+    const ks=Object.keys(S.friends);
+    if(!ks.length){ menuBody.innerHTML="<p>まだ、だれとも であっていません。<br>二台をよこむきに ならべて、「うたで挨拶」。</p>"; return; }
+    menuBody.innerHTML="";
+    ks.forEach(k=>{
+      const f=S.friends[k];
+      const d=document.createElement("div"); d.className="friendCard";
+      const c=document.createElement("canvas"); c.width=112; c.height=88;
+      const cc=c.getContext("2d");
+      cc.fillStyle="#16233E"; cc.fillRect(0,0,112,88);
+      drawBeast(cc,56,48,26,{nut:f.nut,hue:f.hue,seed:f.seed},0,false);
+      const info=document.createElement("div");
+      info.innerHTML="<div class='nm serif'>"+f.name+"</div><div class='sub'>であった回数: "+f.count+"</div>";
+      d.appendChild(c); d.appendChild(info); menuBody.appendChild(d);
+    });
+  }
+  else if(curTab==="settei"){
+    menuBody.innerHTML=
+      "<h4>おと</h4><input type='range' id='vol' min='0' max='100' value='"+Math.round((master?master.gain.value:0.6)*100)+"'>"+
+      "<p style='color:var(--moya);font-size:11px'>挨拶のうたが届かないときは、音量を上げて 端末を20cmまで近づけてください。</p>"+
+      "<button class='rowBtn' id='mGhost'>まぼろしの来客をよぶ<small>デモ: ひとりでも訪問と思い出を試せます</small></button>"+
+      "<button class='rowBtn' id='mSpit'>直近5分を吐き出す<small>直近の摂取と真珠を消します</small></button>"+
+      "<button class='rowBtn' id='mReset'>はじめから<small>この子とわかれて、新しい卵へ(思い出は残ります)</small></button>"+
+      "<p style='color:var(--moya);font-size:11px'>録音の生データは保存されません。音はその場で消化され、特徴だけが残ります。散歩の振動リードはネイティブ版で対応予定(Webは音の合図)。</p>"+
+      "<h4>ことばのデータについて</h4>"+
+      "<p style='color:var(--moya);font-size:11px'>"+
+      "この子のことばの判定には、世界 "+DATA.languages.length+" 言語の音素目録をつかっています。<br><br>"+
+      "PHOIBLE 2.0 — Moran, Steven &amp; McCloy, Daniel (eds.) 2019.<br>"+
+      "Max Planck Institute for the Science of Human History. phoible.org<br>"+
+      "ライセンス — PHOIBLE: CC BY-SA 3.0(継承)<br>"+
+      "言語名の日本語表記: Unicode CLDR<br><br>"+
+      "音素目録は「その言語にどんな音があるか」であって、話されるときの出現頻度ではありません。"+
+      "この子のことばは、あくまで音のかたよりが似ているというだけのものです。</p>";
+    $("vol").oninput=e=>{ if(master) master.gain.value=e.target.value/100; };
+    $("mGhost").onclick=()=>{ menu.classList.remove("open");
+      const r=mulberry((Math.random()*1e9)|0);
+      const nut={p:20+r()*200|0,f:20+r()*200|0,n:20+r()*200|0,v:20+r()*200|0};
+      const code=(r()*0xFFFF)|0;
+      startEncounter({seed:(r()*0xFFFFFFFF)>>>0,nut,hue:(r()*256)|0,
+        langIdx:(r()*DATA.languages.length)|0,nameCode:code,
+        name:nameFromCode(code,nut)}, true); };
+    $("mSpit").onclick=()=>{ 
+      for(const c of CLASSES) S.nut[c]=Math.max(0,S.nut[c]-8);
+      S.total=Math.max(0,S.total-32); S.rally=0;
+      const cut=now()-5*60*1000;
+      S.pearlKeys=S.pearlKeys.filter(k=>{ const t=+k.slice(14);
+        if(t>cut){ Store.del(k); return false;} return true; });
+      toast("……ぺっ。(はきだした)"); saveState(); renderMenu(); };
+    $("mReset").onclick=()=>{
+      if(!confirm("この子とわかれて、あたらしい卵をむかえますか?")) return;
+      const blend=S.blend;
+      Object.assign(S,{stage:"egg",nut:{p:0,f:0,n:0,v:0},conv:0,total:0,
+        seed:(Math.random()*0xFFFFFFFF)>>>0,hue:(Math.random()*256)|0,
+        nameCode:(Math.random()*0xFFFF)|0,name:"",satiety:20,sleepUntil:0,
+        rally:0,contours:[],blend:null});
+      if(blend){ for(const c of CLASSES) S.nut[c]+=Math.round(blend.nut[c]/255*QUOTA*0.35);
+        S.hue=Math.round((S.hue+blend.hue)/2);
+        toast("卵に、あの子のおもかげが宿っている"); }
+      $("btnSing").disabled=true;
+      saveState(); renderMenu(); };
+  }
+}
+
+/* ================================================================
+   §13 メインループ・起動
+================================================================ */
+let lastTs=0, saveT=0, demoT=0;
+function loop(ts){
+  const dt=Math.min(0.1,(ts-lastTs)/1000||0.016); lastTs=ts;
+  if(S.booted){
+    if(S.listening && S.landscape && !S.walking) audioTick(dt);
+    else if(S.listening && S.walking) audioTick(dt);
+    if(S.demo){ demoT+=dt;
+      if(demoT>0.5){ demoT=0;
+        const c=CLASSES[(Math.random()*4)|0]; feed(c,2,now());
+        if(Math.random()<0.25) feed("c",1,now()); } }
+    // 満腹の減衰
+    S.satiety=Math.max(0,S.satiety-dt*0.35);
+    if(now()>S.sleepUntil && S.satiety<95){ /* めざめ */ }
+    // ごちそう日替わり
+    const day=new Date().toDateString();
+    if(S.cravingDay!==day){ S.cravingDay=day; S.cravingFed=0;
+      let mn="v",mv=1e9; for(const c of CLASSES){ if(S.nut[c]<mv){mv=S.nut[c];mn=c;} }
+      S.craving=mn;
+      if(S.stage==="beast") say("きょうは、"+CLASS_JA[mn]+"の ものが たべたい"); }
+    talkTick(dt);
+    if(!S.walking) drawScene(ts,dt);
+    // HUD
+    $("earWrap").classList.toggle("on", S.speechActive);
+    $("earWaves").setAttribute("opacity", S.speechActive?1:0);
+    const mr=$("moonRect"); const sat=clamp(S.satiety/100,0,1);
+    mr.setAttribute("y",35-30*sat); mr.setAttribute("height",30*sat);
+    $("moonLabel").textContent = now()<S.sleepUntil ? "ねむっている" :
+      (S.satiety>=95?"まんぷく":"まんぷくまで");
+    $("craving").textContent = S.stage==="beast" ?
+      ("ごちそう: "+CLASS_JA[S.craving]) : "たまご "+Math.round(hatchProgress()*100)+"%";
+    const hr=new Date().getHours();
+    $("nightVeil").classList.toggle("on", (hr>=23||hr<6)||now()<S.sleepUntil);
+    saveT+=dt; if(saveT>20){ saveT=0; saveState(); }
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+async function boot(withMic, demo){
+  try{
+    if(window.DeviceMotionEvent && DeviceMotionEvent.requestPermission){
+      try{ await DeviceMotionEvent.requestPermission(); }catch(e){}
+    }
+    await initAudio(withMic);
+  }catch(e){
+    $("obNote").textContent="マイクが使えない環境です。デモの餌でながめるか、Safariのhttpsで開き直してください。";
+    if(withMic) return;
+  }
+  S.demo=demo;
+  const had=await loadState();
+  if(had && S.stage==="beast"){ $("btnSing").disabled=false; }
+  S.booted=true;
+  $("onboard").classList.add("hidden");
+  setupSensors(); gateCheck();
+  if(!had) say(S.stage==="egg"?"たまごが、きこえている。":"");
+  document.addEventListener("visibilitychange",()=>{ if(document.hidden) saveState(); });
+}
+$("btnStart").onclick=()=>boot(true,false);
+$("btnDemo").onclick=()=>boot(false,true);
+$("btnSing").onclick=()=>singGreeting();
+$("btnWalk").onclick=()=>setWalking(true);
+</script>
+</body>
+</html>
