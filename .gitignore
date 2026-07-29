@@ -7,6 +7,7 @@ HANDOFF_*.md
 VISION_*.md
 REPORT_TO_PLANNING_*.md
 CHECKLIST_*.md
+PROPOSAL_*.md
 .claude/
 docs/
 design/

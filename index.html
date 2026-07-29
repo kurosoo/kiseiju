@@ -115,6 +115,14 @@
   .friendCard canvas{width:56px;height:44px;border-radius:8px;background:var(--minamo);}
   .friendCard .nm{font-size:14px;letter-spacing:.15em;}
   .friendCard .sub{font-size:10px;color:var(--moya);}
+  .soundGrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+  .soundCard{background:rgba(22,35,62,.5);border:1px solid var(--line);
+    border-radius:12px;padding:10px 12px;min-height:74px;}
+  .soundCard .gl{font-family:Georgia,serif;font-size:22px;color:#E8B37E;
+    text-shadow:0 0 10px rgba(232,179,126,.55);}
+  .soundCard.veil .gl{color:#39465f;text-shadow:none;}
+  .soundCard .nm{font-size:12px;letter-spacing:.12em;margin-top:2px;}
+  .soundCard .sub{font-size:10px;color:var(--moya);line-height:1.7;margin-top:2px;}
 
   /* ---------- 散歩・トースト ---------- */
   #walk{position:fixed;inset:0;z-index:25;background:#020409;display:none;
@@ -217,6 +225,7 @@
 <!-- 言語テーブル(PHOIBLE由来。scripts/build_language_table.py が生成)。
      読み込みに失敗しても下のプレースホルダで動く。 -->
 <script src="data/kiseiju_data.js"></script>
+<script src="data/kiseiju_sounds.js"></script>
 <script>
 /* ================================================================
    §0 データ(プレースホルダ) — window.KISEIJU_DATA で差し替え可
@@ -546,6 +555,7 @@ const S = {
   junk:0, speechRun:0, rally:0,
   craving:"v", cravingDay:"", cravingFed:0,
   contours:[], pearlKeys:[], friends:{}, blend:null,
+  sounds:{found:{},half:{}},
   landscape:true, still:true, walking:false,
   listening:false, speechActive:false,
   lastSubT:0, lastHumT:0, lastPearlT:0,
@@ -554,12 +564,14 @@ const S = {
 };
 
 async function saveState(){
-  const o={v:2, stage:S.stage, nut:S.nut, conv:S.conv, total:S.total,
+  const o={v:3, stage:S.stage, nut:S.nut, conv:S.conv, total:S.total,
     seed:S.seed, hue:S.hue, nameCode:S.nameCode, name:S.name,
     langIdx:S.langIdx, langName:S.langName, langPct:S.langPct, born:S.born, satiety:S.satiety,
     junk:S.junk, craving:S.craving, cravingDay:S.cravingDay, cravingFed:S.cravingFed,
     contours:S.contours.slice(0,6), pearlKeys:S.pearlKeys.slice(-14),
-    friends:S.friends, blend:S.blend};
+    friends:S.friends, blend:S.blend,
+    // v3: 図鑑「であったおと」。発見済みの集合+初回時刻+回数のみ(系列非保持)
+    sounds:S.sounds};
   await Store.set("kiseiju-save", JSON.stringify(o));
 }
 async function loadState(){
@@ -574,7 +586,8 @@ async function loadState(){
       langPct:o.langPct||0,born:o.born||0,satiety:o.satiety??20,junk:o.junk||0,
       craving:o.craving||"v",cravingDay:o.cravingDay||"",cravingFed:o.cravingFed||0,
       contours:o.contours||[],pearlKeys:o.pearlKeys||[],friends:o.friends||{},
-      blend:o.blend||null});
+      blend:o.blend||null,
+      sounds:(o.sounds&&o.sounds.found)?o.sounds:{found:{},half:{}}});
     if(S.stage==="beast" && !S.langName){
       const L=nearestLanguage(S.nut); S.langIdx=L.idx; S.langName=L.name; S.langPct=L.pct;
     }
@@ -585,7 +598,7 @@ async function loadState(){
 /* ================================================================
    §5 オーディオ・エンジン
 ================================================================ */
-let ctx=null, master=null, analyser=null, micStream=null, spn=null, decoder=null;
+let ctx=null, master=null, analyser=null, micStream=null, spn=null, decoder=null, sndDet=null;
 const freqBuf=new Float32Array(1024), timeBuf=new Float32Array(2048);
 let prevMag=null;
 let pearlRing=null, pearlIdx=0, pearlRate=16000, pearlLen=0;
@@ -604,12 +617,17 @@ async function initAudio(withMic){
     src.connect(spn);
     const sink=ctx.createGain(); sink.gain.value=0; spn.connect(sink); sink.connect(ctx.destination);
     decoder=KiseijuCodec.createDecoder(ctx.sampleRate, onSongDecoded);
+    sndDet = window.KISEIJU_SOUNDS ? createSoundDetector(ctx.sampleRate, onSoundEvent) : null;
     const ds=Math.max(1,Math.round(ctx.sampleRate/16000));
     pearlRate=Math.round(ctx.sampleRate/ds);
     pearlLen=pearlRate*4; pearlRing=new Float32Array(pearlLen);
     spn.onaudioprocess=(e)=>{
       const ch=e.inputBuffer.getChannelData(0);
       decoder.push(ch);
+      // audioTick(声ガード・AGC更新)が動く姿勢のときだけ検出する。
+      // 縦向きゲート中に push だけ動くと lastVoiceT が凍結し誤検出の防壁が外れる。
+      if(sndDet && now()>S.singingUntil && (S.landscape || S.walking))
+        sndDet.push(ch, AGC.gain);
       for(let i=0;i<ch.length;i+=ds){ pearlRing[pearlIdx]=ch[i]; pearlIdx=(pearlIdx+1)%pearlLen; }
     };
     S.listening=true;
@@ -617,8 +635,13 @@ async function initAudio(withMic){
 }
 
 /* --- 特徴量tick(描画ループから毎フレーム) --- */
-const F = { rms:0, zcr:0, centroid:0, flat:0, flux:0, pitch:0,
+const F = { rms:0, rawRms:0, zcr:0, centroid:0, flat:0, flux:0, pitch:0,
   seg:null, lastPlosiveT:0 };
+/* 自動ゲイン(修正0)。iOS Safari は getUserMedia の autoGainControl に実質対応せず、
+   echoCancellation/noiseSuppression も切っているため入力レベルが Mac より大幅に低い。
+   発話ピークとノイズ床を追跡し、レベル依存の特徴量(rms・flux)だけを正規化する。
+   Mac では gain≈1 で挙動不変。コーデック(decoder)には適用しない(適応ノイズ床で頑健)。 */
+const AGC = { floor:0.003, peak:0.02, gain:1 };
 function audioTick(dt){
   if(!analyser) return;
   analyser.getFloatTimeDomainData(timeBuf);
@@ -626,7 +649,18 @@ function audioTick(dt){
   let sum=0,z=0;
   for(let i=0;i<timeBuf.length;i++){ const s=timeBuf[i]; sum+=s*s;
     if(i>0 && (s>=0)!==(timeBuf[i-1]>=0)) z++; }
-  F.rms=Math.sqrt(sum/timeBuf.length);
+  const rawRms=Math.sqrt(sum/timeBuf.length);
+  // 時定数は dt 正規化(120Hz端末で2倍速にならないように)。
+  const k60=dt*60, kf=Math.pow(0.999,k60), kp=Math.pow(0.9998,k60);
+  if(rawRms<AGC.floor) AGC.floor=AGC.floor*0.7+rawRms*0.3;
+  else AGC.floor=AGC.floor*kf+rawRms*(1-kf);
+  if(rawRms>AGC.peak) AGC.peak=AGC.peak*0.7+rawRms*0.3;
+  // 減衰は有意な信号があるフレームのみ。長い無音で gain が最大まで這い上がるのを防ぐ。
+  else if(rawRms>AGC.floor*2.5) AGC.peak*=kp;
+  AGC.peak=Math.max(AGC.peak, AGC.floor*4, 0.0025);
+  AGC.gain=clamp(0.08/AGC.peak,1,32);
+  F.rawRms=rawRms;
+  F.rms=rawRms*AGC.gain;
   F.zcr=z/timeBuf.length;
   const sr=ctx.sampleRate, binHz=sr/analyser.fftSize;
   let e=0, ce=0, ge=0, le=0, flux=0, n=0;
@@ -641,7 +675,7 @@ function audioTick(dt){
   for(let i=0;i<freqBuf.length;i++) prevMag[i]=Math.pow(10,freqBuf[i]/20);
   F.centroid = e>1e-9 ? ce/e : 0;
   F.flat = Math.exp(ge/n)/((le/n)+1e-12);
-  F.flux = flux;
+  F.flux = flux*AGC.gain;
   // ピッチ(自己相関・簡易)
   F.pitch=0;
   if(F.rms>0.012){
@@ -654,18 +688,19 @@ function audioTick(dt){
     if(bestC>0.28*sum*(800/timeBuf.length)) F.pitch=sr/bestLag;
   }
   classify(dt);
+  if(sndDet) sndDet.tick(F, dt, S.speechActive);
 }
 
 let plosCooldown=0, fricAcc=0, nasAcc=0, vowAcc=0;
 function classify(dt){
   const t=now();
-  const speech = F.rms>0.014 && F.centroid>90;
+  const speech = F.rms>0.014 && F.centroid>90 && F.rawRms>AGC.floor*2.5;
   S.speechActive = speech;
   const asleep = t<S.sleepUntil;
   if(asleep || S.satiety>=100){ segTick(speech,t); return; }
 
   plosCooldown-=dt;
-  if(F.flux>2.2 && F.rms>0.03 && plosCooldown<=0){
+  if(F.flux>2.2 && F.rms>0.03 && F.rawRms>AGC.floor*3 && plosCooldown<=0){
     plosCooldown=0.13; feed("p",1,t);
   }
   if(speech){
@@ -774,6 +809,149 @@ function arrBufToB64(ab){ const u8=new Uint8Array(ab); let s="";
   for(let i=0;i<u8.length;i+=0x8000)
     s+=String.fromCharCode.apply(null,u8.subarray(i,i+0x8000));
   return btoa(s); }
+
+/*__SNDDET_BEGIN__*/
+/* 希少音検出器 — 純関数構成(DOM・ゲーム状態に依存しない)。
+   tests/sound_detect_test.js がこのマーカー間を抽出して Node で検証する。
+   時計は push された標本数で進む(秒)。push はゲイン適用済み包絡で判定する。 */
+function createSoundDetector(sampleRate, onEvent){
+  const SUB=Math.max(32,Math.round(sampleRate*0.0015));  // 部分窓 ≈1.5ms
+  const subDur=SUB/sampleRate;
+  let t=0, acc=0, accN=0;
+  let base=1e-4;                    // 包絡の床(下がるのは速く・上がるのは遅く)
+  let eSm=0, ma=0;                  // 包絡の平滑(声帯リップル除去)とその基線
+  let burstLen=0, burstStart=0, burstPeak=0, burstBg=0; // 短バースト(クリック・放出音)
+  let lastImp=null, pendClick=null;
+  let amSign=0, amCross=[], amRun=0; // 振幅変調(トリル)
+  let fCentroid=0, lastVoiceT=-10, uvAcc=0;
+  const lastEmit={};
+  function emit(id, refractory){
+    const lt=(id in lastEmit)?lastEmit[id]:-10;
+    if(t-lt<refractory) return;
+    lastEmit[id]=t; onEvent(id,t);
+  }
+  function subwin(e){
+    t+=subDur;
+    base = e<base ? base*0.7+e*0.3 : base*0.999+e*0.001;
+    if(base<1e-5) base=1e-5;
+    /* --- 短バースト: クリック(≦4.5ms)・放出音(二連バースト、間 15〜70ms) --- */
+    const hot = e>base*8 && e>0.015;
+    if(hot){
+      if(burstLen===0){ burstStart=t; burstPeak=0; burstBg=eSm; } // 直前の背景を記録
+      burstLen++; if(e>burstPeak) burstPeak=e;
+    }
+    else if(burstLen>0){
+      const len=burstLen, bt=burstStart, pk=burstPeak, bg=burstBg; burstLen=0;
+      // 真のバーストは「直前の背景よりずっと大きい」。継続騒音の判定明滅を弾く。
+      if(len<=7 && t-lastVoiceT>0.06 && bg<pk/8){
+        if(lastImp && bt-lastImp.t>0.015 && bt-lastImp.t<0.07){
+          pendClick=null; lastImp=null; emit("ejective",1.5);
+        } else {
+          if(len<=3) pendClick={t:t,peak:pk};
+          lastImp={t:bt,len:len};
+        }
+      } else lastImp=null;
+    }
+    if(pendClick && t-pendClick.t>0.15){
+      // 150ms 待ち: 直後に声が始まらず、あたりが静かなままなら確定
+      if(lastVoiceT<pendClick.t && eSm<pendClick.peak/6) emit("click",1.5);
+      pendClick=null;
+    }
+    /* --- 振幅変調 20〜45Hz が 120ms 続く: トリル(重心が極端に低ければ ʙ) --- */
+    eSm=eSm*0.7+e*0.3;                        // ≈38Hz LPF: 声帯リップルを落とす
+    ma=ma*0.95+eSm*0.05;
+    const dev=eSm-ma;
+    const sg = dev>ma*0.12?1 : dev<-ma*0.12?-1 : 0;
+    if(sg!==0 && sg!==amSign){ if(amSign!==0) amCross.push(t); amSign=sg; }
+    while(amCross.length && t-amCross[0]>0.15) amCross.shift();
+    const rate=amCross.length/0.15/2;
+    if(t-lastVoiceT<0.08 && e>base*2 && rate>=18 && rate<=48) amRun+=subDur;
+    else amRun=Math.max(0,amRun-subDur*2);
+    if(amRun>0.12){ amRun=0;
+      emit(fCentroid>0&&fCentroid<500 ? "bilabial_trill" : "trill", 2.5); }
+  }
+  return {
+    push(chunk, gain){
+      const g=gain||1;
+      for(let i=0;i<chunk.length;i++){
+        const s=chunk[i]*g; acc+=s*s; accN++;
+        if(accN>=SUB){ subwin(Math.sqrt(acc/accN)); acc=0; accN=0; }
+      }
+    },
+    /* フレーム特徴量(§5 audioTick から毎フレーム)。うがいのおとはここで見る。 */
+    tick(F, dt, speech){
+      fCentroid=F.centroid;
+      if(F.pitch>0) lastVoiceT=t;
+      if(speech && F.centroid>80 && F.centroid<1200 && F.flat>0.3 && F.pitch<200){
+        uvAcc+=dt; if(uvAcc>0.25){ uvAcc=0; emit("uvular_pharyngeal",3); }
+      } else uvAcc=Math.max(0,uvAcc-dt);
+    },
+    get time(){ return t; }
+  };
+}
+/*__SNDDET_END__*/
+
+/* --- 希少音: ゲーム層(図鑑・字幕・真珠・クレービング連携) --- */
+const SOUND_JA = {
+  trill:            {name:"ふるえる おと",   desc:"したや くちびるが、こきざみに ふるえて でる おと"},
+  uvular_pharyngeal:{name:"うがいの おと",   desc:"のどの おくが せまくなって、うがいのように ひびく おと"},
+  ejective:         {name:"はじける おと",   desc:"いきを とめて、ぽんと はじいて だす おと"},
+  click:            {name:"したうちの おと", desc:"したで ちっ、と ならす おと。ことばの おとに つかう ところがある"},
+  bilabial_trill:   {name:"くちびるの ふるえ",desc:"くちびるを ぶるると ふるわせる おと"},
+};
+const SOUND_ORDER=["trill","uvular_pharyngeal","ejective","click","bilabial_trill"];
+const SOUND_CARDS={};
+if(typeof window!=="undefined" && window.KISEIJU_SOUNDS && window.KISEIJU_SOUNDS.groups){
+  for(const g of window.KISEIJU_SOUNDS.groups){
+    if(g.detect && SOUND_JA[g.id])
+      SOUND_CARDS[g.id]={id:g.id, tier:g.tier, rate:g.rate,
+        glyph:(g.reps&&g.reps[0]&&g.reps[0].g)||"?",
+        name:SOUND_JA[g.id].name, desc:SOUND_JA[g.id].desc};
+  }
+}
+function cravingLabel(){               // ごちそう表示(4栄養素 or 音の手ざわり)
+  return (typeof S.craving==="string" && S.craving.slice(0,4)==="snd:")
+    ? (SOUND_CARDS[S.craving.slice(4)]||{name:"めずらしい おと"}).name
+    : CLASS_JA[S.craving];
+}
+function soundRatioStr(rate){          // カード用「◯◯に ひとつ」(有効1桁丸め)
+  let n=Math.round(100/rate);
+  if(n>=20){ const s=Math.pow(10,Math.floor(Math.log10(n))); n=Math.round(n/s)*s; }
+  return (n===2?"ふたつ":(n<=9?n+"つ":String(n)))+"に ひとつ";
+}
+function soundFoundLine(card){         // 発見字幕(1%以上=%表記 / 1%未満=「◯◯に ひとつ」)
+  if(card.tier==="common")
+    return "いまの おと、ちきゅうの ことばの "+soundRatioStr(card.rate)+"が もっている";
+  if(card.rate>=1)
+    return "いまの おと、ちきゅうの ことばの "+Math.floor(card.rate)+"%しか もっていない";
+  return "いまの おと、ちきゅうの ことばの "+soundRatioStr(card.rate);
+}
+function onSoundEvent(id){
+  const card=SOUND_CARDS[id]; if(!card || !S.booted) return;
+  const t=now();
+  if(t<S.sleepUntil) return;
+  if(!S.sounds) S.sounds={found:{},half:{}};
+  if(S.craving==="snd:"+id){ S.cravingFed++;
+    if(S.cravingFed===3){ say("きょうの ごちそう…！"); tryPearl("ごちそうの真珠"); } }
+  const f=S.sounds.found[id];
+  if(f){ f.n++; spawnRareGlyph(card,false); return; }
+  const need = card.tier==="common"?1:2;   // レアは「別々の瞬間に2回」で確定(誤検出対策)
+  const h=S.sounds.half[id];
+  if(need===2 && !h){
+    S.sounds.half[id]={t:t,n:1};
+    spawnRareGlyph(card,true);
+    say("いまの、なんの おとだろう…");
+    saveState(); return;
+  }
+  if(need===2 && t-h.t<3000){ h.n++; return; }
+  if(h) delete S.sounds.half[id];
+  S.sounds.found[id]={t:t,n:(h?h.n:0)+1};
+  spawnRareGlyph(card,false); rareFlashT=t;
+  say(soundFoundLine(card));
+  setTimeout(()=>{ tryPearl("はじめての "+card.name); },400);
+  setTimeout(()=>{ toast("「"+card.name+"」を 図鑑に のこした"); },1800);
+  saveState();
+}
 
 /* ================================================================
    §6 こえ(バブリング合成)・節回しハミング
@@ -994,6 +1172,14 @@ function spawnGlyph(cls){
   if(glyphs.length>26) glyphs.shift();
 }
 
+/* 希少音のグリフ(行灯色・大きめ・ゆっくり)。half=確定前の「?」の影 */
+const rareFx=[]; let rareFlashT=0;
+function spawnRareGlyph(card, half){
+  rareFx.push({ch: half?"?":card.glyph, x:(0.3+Math.random()*0.4)*W, y:H*0.22,
+    t:0, dur:2.2, half:!!half});
+  if(rareFx.length>6) rareFx.shift();
+}
+
 let bob=0, blink=0, mouthAmp=0;
 function drawScene(ts,dt){
   bob+=dt;
@@ -1031,6 +1217,26 @@ function drawScene(ts,dt){
     g2.fillStyle="rgba(231,236,244,"+(0.85*(1-k*k))+")";
     g2.fillText(p.ch,x,y);
     if(k>=1) glyphs.splice(i,1);
+  }
+  // 希少音のグリフと、はじめての希少音の発光
+  for(let i=rareFx.length-1;i>=0;i--){
+    const p=rareFx[i]; p.t+=dt;
+    const k=clamp(p.t/p.dur,0,1);
+    const x=lerp(p.x,W/2,k*k), y=lerp(p.y,H*0.5,k)-Math.sin(k*Math.PI)*36;
+    g2.save();
+    g2.font="24px Georgia,serif";
+    g2.shadowColor="#E8B37E"; g2.shadowBlur=p.half?6:16;
+    g2.fillStyle="rgba(232,179,126,"+((p.half?0.4:0.9)*(1-k*k)).toFixed(3)+")";
+    g2.fillText(p.ch,x,y);
+    g2.restore();
+    if(k>=1) rareFx.splice(i,1);
+  }
+  if(rareFlashT && now()-rareFlashT<1400){
+    const kk=1-(now()-rareFlashT)/1400;
+    const rg=g2.createRadialGradient(W/2,H*0.5,10,W/2,H*0.5,Math.min(W,H)*0.42);
+    rg.addColorStop(0,"rgba(232,179,126,"+(0.28*kk).toFixed(3)+")");
+    rg.addColorStop(1,"rgba(232,179,126,0)");
+    g2.fillStyle=rg; g2.fillRect(0,0,W,H);
   }
   if(S.stage==="egg") drawEgg(W/2,H*0.52,ts);
   else {
@@ -1277,7 +1483,7 @@ async function renderMenu(){
       html+="<h4>「"+S.name+"」</h4>";
       html+="<p>ことば: "+L.name+" に "+S.langPct+"% 似ている</p>";
       html+="<p>まんぷく: "+Math.round(S.satiety)+"%　　らりー: "+S.rally+"</p>";
-      html+="<p>きょうの ごちそう: "+CLASS_JA[S.craving]+"</p>";
+      html+="<p>きょうの ごちそう: "+cravingLabel()+"</p>";
       for(const c of CLASSES) html+="<p>"+CLASS_JA[c]+"　"+Math.round(S.nut[c])+"</p>";
     }
     html+="<button class='rowBtn' id='mSnap'>いまを おもいでに のこす</button>";
@@ -1318,9 +1524,15 @@ async function renderMenu(){
     });
   }
   else if(curTab==="deatta"){
-    const ks=Object.keys(S.friends);
-    if(!ks.length){ menuBody.innerHTML="<p>まだ、だれとも であっていません。<br>二台をよこむきに ならべて、「うたで挨拶」。</p>"; return; }
     menuBody.innerHTML="";
+    const h1=document.createElement("h4"); h1.textContent="であった けもの";
+    menuBody.appendChild(h1);
+    const ks=Object.keys(S.friends);
+    if(!ks.length){
+      const pEl=document.createElement("p");
+      pEl.innerHTML="まだ、だれとも であっていません。<br>二台をよこむきに ならべて、「うたで挨拶」。";
+      menuBody.appendChild(pEl);
+    }
     ks.forEach(k=>{
       const f=S.friends[k];
       const d=document.createElement("div"); d.className="friendCard";
@@ -1332,6 +1544,38 @@ async function renderMenu(){
       info.innerHTML="<div class='nm serif'>"+f.name+"</div><div class='sub'>であった回数: "+f.count+"</div>";
       d.appendChild(c); d.appendChild(info); menuBody.appendChild(d);
     });
+    // ---- であった おと(図鑑。伏せ字が宝探しの動機になる) ----
+    const h2=document.createElement("h4"); h2.textContent="であった おと";
+    menuBody.appendChild(h2);
+    if(!Object.keys(SOUND_CARDS).length){
+      const pEl=document.createElement("p");
+      pEl.innerHTML="ことばのデータが よみこめなかったため、<br>この図鑑は いまは おやすみしています。";
+      menuBody.appendChild(pEl);
+    } else {
+      const grid=document.createElement("div"); grid.className="soundGrid";
+      SOUND_ORDER.forEach(id=>{
+        const c2=SOUND_CARDS[id]; if(!c2) return;
+        const snd=S.sounds||{found:{},half:{}};
+        const fd=snd.found[id], hf=snd.half[id];
+        const d2=document.createElement("div");
+        d2.className="soundCard"+(fd?"":" veil");
+        if(fd){
+          const pd=new Date(fd.t);
+          d2.innerHTML="<div class='gl'>"+c2.glyph+"</div>"+
+            "<div class='nm serif'>"+c2.name+"</div>"+
+            "<div class='sub'>ちきゅうの ことばの "+soundRatioStr(c2.rate)+"<br>"+c2.desc+
+            "<br>はじめて: "+pd.getFullYear()+"."+(pd.getMonth()+1)+"."+pd.getDate()+"</div>";
+        } else if(hf){
+          d2.innerHTML="<div class='gl'>?</div><div class='nm serif'>???</div>"+
+            "<div class='sub'>なにかの おとを、いちど きいた。<br>もういちど きけたら、わかるかも</div>";
+        } else {
+          d2.innerHTML="<div class='gl'>◌</div><div class='nm serif'>???</div>"+
+            "<div class='sub'>まだ であっていない おと</div>";
+        }
+        grid.appendChild(d2);
+      });
+      menuBody.appendChild(grid);
+    }
   }
   else if(curTab==="settei"){
     menuBody.innerHTML=
@@ -1396,12 +1640,18 @@ function loop(ts){
     // 満腹の減衰
     S.satiety=Math.max(0,S.satiety-dt*0.35);
     if(now()>S.sleepUntil && S.satiety<95){ /* めざめ */ }
-    // ごちそう日替わり
+    // ごちそう日替わり(約1/4で「音の手ざわり」クエスト。検出可能カテゴリに限る)
     const day=new Date().toDateString();
     if(S.cravingDay!==day){ S.cravingDay=day; S.cravingFed=0;
-      let mn="v",mv=1e9; for(const c of CLASSES){ if(S.nut[c]<mv){mv=S.nut[c];mn=c;} }
-      S.craving=mn;
-      if(S.stage==="beast") say("きょうは、"+CLASS_JA[mn]+"の ものが たべたい"); }
+      const sndIds=Object.keys(SOUND_CARDS);
+      if(S.stage==="beast" && sndIds.length && sndDet && Math.random()<0.25){
+        S.craving="snd:"+sndIds[(Math.random()*sndIds.length)|0];
+        say("きょうは、"+cravingLabel()+"が たべたい");
+      } else {
+        let mn="v",mv=1e9; for(const c of CLASSES){ if(S.nut[c]<mv){mv=S.nut[c];mn=c;} }
+        S.craving=mn;
+        if(S.stage==="beast") say("きょうは、"+CLASS_JA[mn]+"の ものが たべたい");
+      } }
     talkTick(dt);
     if(!S.walking) drawScene(ts,dt);
     // HUD
@@ -1412,7 +1662,7 @@ function loop(ts){
     $("moonLabel").textContent = now()<S.sleepUntil ? "ねむっている" :
       (S.satiety>=95?"まんぷく":"まんぷくまで");
     $("craving").textContent = S.stage==="beast" ?
-      ("ごちそう: "+CLASS_JA[S.craving]) : "たまご "+Math.round(hatchProgress()*100)+"%";
+      ("ごちそう: "+cravingLabel()) : "たまご "+Math.round(hatchProgress()*100)+"%";
     const hr=new Date().getHours();
     $("nightVeil").classList.toggle("on", (hr>=23||hr<6)||now()<S.sleepUntil);
     saveT+=dt; if(saveT>20){ saveT=0; saveState(); }
