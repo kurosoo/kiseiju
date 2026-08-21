@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>検収 — 獣130体格子(移植版)</title>
+<style>
+  body{background:#0C1424;color:#E7ECF4;font-family:"Hiragino Kaku Gothic ProN",sans-serif;
+    margin:0;padding:12px;font-size:10px;}
+  h1{font-size:13px;margin:0 0 8px;}
+  h2{font-size:11px;color:#8FE3CF;margin:10px 0 4px;}
+  .row{display:flex;gap:2px;margin-bottom:2px;align-items:flex-start;}
+  .fam{width:34px;color:#93A0B8;padding-top:24px;}
+  .cell{text-align:center;width:64px;}
+  .cell span{color:#93A0B8;font-size:8px;display:block;line-height:1.2;height:10px;overflow:hidden;}
+  canvas{display:block;image-rendering:pixelated;background:#04070D;border:1px solid rgba(147,160,184,.18);}
+  #sample .cell{width:70px;}
+</style>
+</head>
+<body>
+<h1 id="ttl">獣130体 — 10×13格子(移植版 beast/kemono130.js・raw表示)</h1>
+<div id="grid"></div>
+<h2>3族×5状態サンプル(ゴツ・あおん・しん)</h2>
+<div id="sample"></div>
+<script src="../beast/kemono130.js"></script>
+<script>
+const K=window.KISEIJU_KEMONO;
+const runners=[];
+function cell(parent,B,label,state){
+  const d=document.createElement('div');d.className='cell';
+  const s=document.createElement('span');s.textContent=label;d.appendChild(s);
+  const cv=document.createElement('canvas');cv.width=64;cv.height=64;d.appendChild(cv);
+  parent.appendChild(d);
+  const off=K.mkTex(K.S,K.S,()=>{});
+  runners.push({cv,off,B,state:state||'idle',ph:(K.no(B)*5)%4});
+}
+const grid=document.getElementById('grid');
+K.ROWS.forEach((row,fi)=>{
+  const r=document.createElement('div');r.className='row';
+  const f=document.createElement('div');f.className='fam';f.textContent=K.FAMN[fi];r.appendChild(f);
+  row.forEach(B=>cell(r,B,String(K.no(B)).padStart(3,'0')+' '+(B.dn||B.cr)));
+  grid.appendChild(r);
+});
+const sample=document.getElementById('sample');
+const SFAM=[0,6,9];  // ゴツ・あおん・しん
+const SLBL={idle:'ただよう',eat:'たべる',sing:'うたう',sleep:'ねむる',rare:'おどろく'};
+SFAM.forEach(fi=>{
+  const B=K.ROWS[fi][6];  // 各族の中ほどの相
+  const r=document.createElement('div');r.className='row';
+  const f=document.createElement('div');f.className='fam';f.textContent=K.FAMN[fi];r.appendChild(f);
+  Object.keys(K.STATES).forEach(st=>cell(r,B,(B.dn||B.cr)+'・'+SLBL[st],st));
+  sample.appendChild(r);
+});
+let last=0,FRAME=0;
+function loop(ts){
+  if(ts-last>1000/K.FPS){last=ts;FRAME=(FRAME+1)&3;
+    runners.forEach(r=>{
+      const g=r.off.getContext('2d');g.imageSmoothingEnabled=false;
+      K.drawBeast(g,r.B,r.state,(FRAME+r.ph)&3);
+      K.present(r.cv,r.off,'raw');});}
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

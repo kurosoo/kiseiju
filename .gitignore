@@ -8,11 +8,14 @@ VISION_*.md
 REPORT_TO_PLANNING_*.md
 CHECKLIST_*.md
 PROPOSAL_*.md
+PROMPT_*.md
 .claude/
 docs/
 design/
 scripts/
-tests/
+
+# 受け入れテストは版管理に含める(2026-08-21 統合発注 §4-1 案ア承認)
+!tests/
 
 # macOS
 .DS_Store
