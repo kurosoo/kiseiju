@@ -1144,7 +1144,23 @@ function hatch(){
   setTimeout(()=>say("この子のことばは、"+L.name+"に "+L.pct+"% 似ています"),6000);
   setTimeout(()=>{ speak({nut:S.nut,hue:S.hue,seed:S.seed}); },9000);
   tryPearl("たんじょうの真珠");
+  if(!S.demo) saveCalib(L);   // ことばうらないの記録(τ校正用。デモ餌は除外)
   saveState();
+}
+
+/* --- τ校正の計測記録(2026-08-21 承認)。孵化時の栄養比率と判定のみを最大50件、
+   localStorage の別キーに残す。音素系列は含まない(系列非保持適合)。 --- */
+async function saveCalib(L){
+  try{
+    const s=S.nut.p+S.nut.f+S.nut.n+S.nut.v+1e-6;
+    const rec={t:now(),
+      vec:[S.nut.p/s,S.nut.f/s,S.nut.n/s,S.nut.v/s].map(x=>Math.round(x*1000)/1000),
+      lang:L.name, pct:L.pct};
+    const raw=await Store.get("kiseiju-calib");
+    const arr=raw?JSON.parse(raw):[];
+    arr.push(rec); while(arr.length>50) arr.shift();
+    await Store.set("kiseiju-calib", JSON.stringify(arr));
+  }catch(e){}
 }
 function hatchProgress(){
   let met=0; for(const c of CLASSES) met+=clamp(S.nut[c]/QUOTA,0,1);
@@ -1678,6 +1694,19 @@ async function renderMenu(){
         toast("卵に、あの子のおもかげが宿っている"); }
       $("btnSing").disabled=true;
       saveState(); renderMenu(); };
+    // ことばうらないの記録(τ校正用。あれば表示のみ・操作なし)
+    const craw=await Store.get("kiseiju-calib");
+    if(craw){ try{ const arr=JSON.parse(craw);
+      if(arr.length){
+        let ch="<h4>ことばうらないの きろく</h4>"+
+          "<p style='color:var(--moya);font-size:11px'>「にている%」のものさし(τ)の調整用。"+
+          "うまれた子の栄養のかたよりと判定だけをのこしています("+arr.length+"件)。<br><br>";
+        arr.slice().reverse().forEach(r=>{ const d=new Date(r.t);
+          ch+=(d.getMonth()+1)+"/"+d.getDate()+"　"+r.lang+" "+r.pct+"%　["+
+            r.vec.join(", ")+"]<br>"; });
+        ch+="</p>";
+        menuBody.insertAdjacentHTML("beforeend",ch);
+      } }catch(e){} }
   }
 }
 
