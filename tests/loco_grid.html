@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>検収 — ロコモーション S2-A(tank/loco_v0.js)</title>
+<style>
+:root{--shinkai:#0C1424;--minamo:#16233E;--gekko:#E7ECF4;--moya:#93A0B8;--hakko:#8FE3CF;--andon:#E8B37E;--shinju:#EFE6D8;--sango:#E2836F;--line:rgba(147,160,184,.18)}
+*{margin:0;padding:0;box-sizing:border-box}
+html{background:var(--shinkai)}
+body{background:var(--shinkai);color:var(--gekko);font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",-apple-system,sans-serif;line-height:1.8;-webkit-font-smoothing:antialiased}
+.wrap{max-width:760px;margin:0 auto;padding:28px 18px 70px}
+.serif{font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif}
+.en{font-family:Georgia,serif;letter-spacing:.3em;font-size:10px;color:var(--moya);text-transform:uppercase}
+header{padding:4px 0 18px;border-bottom:1px solid var(--line)}
+h1{font-size:26px;font-weight:600;letter-spacing:.08em}
+h1 small{font-size:12px;color:var(--hakko);letter-spacing:.2em;margin-left:12px;font-weight:400}
+.meta{margin-top:8px;font-size:11.5px;color:var(--moya);letter-spacing:.04em}
+.warn{margin-top:10px;font-size:12px;color:var(--andon);border:1px solid rgba(232,179,126,.35);border-radius:10px;padding:8px 12px;letter-spacing:.04em}
+.bar{display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:rgba(12,20,36,.94);backdrop-filter:blur(3px);border:1px solid var(--line);border-radius:12px;padding:9px 14px;font-size:12px}
+.bar.top{position:sticky;top:0;z-index:9;margin:16px 0 20px}
+.bar.sub{margin:10px 0 0;background:#0B1326}
+.bar .grp{display:flex;gap:6px;align-items:center}
+.bar .lbl{color:var(--moya);letter-spacing:.12em;margin-right:2px}
+.bar button{background:#101B33;border:1px solid var(--line);color:var(--gekko);font:inherit;padding:4px 13px;border-radius:999px;cursor:pointer;letter-spacing:.08em}
+.bar button.on{background:rgba(143,227,207,.14);border-color:var(--hakko);color:var(--hakko)}
+.bar button.fire{border-color:rgba(232,179,126,.5);color:var(--andon)}
+.bar .note{color:var(--moya);font-size:11px;letter-spacing:.04em;flex:1 1 220px;min-width:180px}
+#scenes{display:block}
+figure{background:linear-gradient(180deg,#101B33,#0B1326);border:1px solid var(--line);border-radius:14px;padding:12px;margin:0 0 20px}
+.stage{position:relative;background:#04070D;border-radius:8px;overflow:hidden;display:inline-block;line-height:0}
+.stage canvas{display:block;image-rendering:pixelated}
+figcaption{padding:10px 3px 2px;font-size:11.5px;color:var(--moya);letter-spacing:.04em;max-width:660px}
+figcaption b{color:var(--gekko);font-size:13.5px;letter-spacing:.1em}
+figcaption b span{color:var(--hakko);font-size:10.5px;margin-left:8px;letter-spacing:.14em}
+figcaption code{color:var(--shinju);background:#101B33;border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:10.5px}
+.legend{margin-top:9px;display:grid;grid-template-columns:repeat(auto-fill,minmax(206px,1fr));gap:2px 14px;font-size:11px;color:var(--moya);line-height:1.6}
+.legend i{font-style:normal;color:var(--shinju)}
+.legend em{font-style:normal;color:var(--hakko);letter-spacing:.06em}
+#cyc_now{margin-top:8px;font-size:13px;color:var(--gekko);letter-spacing:.06em;line-height:1.5}
+#cyc_now .no{color:var(--hakko);font-family:Georgia,serif;letter-spacing:.14em;margin-right:8px}
+#cyc_now .sub{display:block;font-size:11px;color:var(--moya);letter-spacing:.04em}
+footer{padding-top:18px;border-top:1px solid var(--line);font-size:11px;color:var(--moya);letter-spacing:.06em}
+#status{font-size:11px;color:var(--hakko);letter-spacing:.06em;margin-top:6px}
+#status.ng{color:var(--sango)}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+<header>
+ <div class="en">Kiseiju &mdash; Locomotion Acceptance / S2-A</div>
+ <h1 class="serif">検収 — ロコモーション <small>tank/loco_v0.js(S2-A)</small></h1>
+ <div class="meta">読み込み: <code>../beast/kemono130.js</code>(凍結スプライト)+ <code>../tank/suisou_v0.js</code>(水槽T1)+ <code>../tank/loco_v0.js</code>(ロコ)。
+  <code>LOCO.resolve(KISEIJU_KEMONO)</code> で130体を解決し、使う体ごとに <code>LOCO.measure()</code> を1回だけ実行(外接計測)。
+  位置は <code>LOCO.locoPos(e,tm,t,{state,startleT,slot})</code> が返す32&times;32スプライトの<b>左上</b>座標。
+  描画は <code>drawDressed(state,f,t,veil,{beastFn,pearls:0})</code> の獣スロット内で
+  <code>drawBeast</code> &rarr; <code>drawImage</code>、転写は <code>presentTo(g,W,H,'raw',t)</code>(素通しのみ)。
+  秒6コマ(<code>tick=floor(now/1000*6)</code>・<code>f=tick%4</code>・<code>t=tick/6</code>)。運動時計 <code>tm</code> も tick 基準で 1/6 ずつ進み、<b>ねむり中は進めない</b>(承認③)。真珠は 0 個(動きだけを見るため)。</div>
+ <div class="warn">このページは<b>検収用</b>であり、<b>製品UIへの提案ではありません</b>。とばり・ねむり・おどろかす・巡回の送りはいずれも動きを確かめるための装置で、アプリ本体に足すボタンではありません(操作面不変の原則)。</div>
+ <div id="status">初期化中…</div>
+</header>
+
+<div class="bar top">
+ <div class="grp"><span class="lbl">とばり</span><button data-v="0" class="on">ひる</button><button data-v="1">よる</button></div>
+ <div class="grp"><span class="lbl">ねむり</span><button id="bSleep">off</button></div>
+ <div class="grp"><button id="bStartle" class="fire">おどろかす</button></div>
+ <span class="note">ねむり=運動時計 tm の凍結+眠りコマ(微揺れのみ実時間)。おどろかすは 1.4 秒だけ rare 状態を発火し、両シーンに効く。</span>
+</div>
+
+<div id="scenes"></div>
+
+<footer>
+ ロコ版: <span id="lver">—</span><br>
+ 水槽契約版: <span id="cver">—</span>
+</footer>
+</div>
+
+<script src="../beast/kemono130.js"></script>
+<script src="../tank/suisou_v0.js"></script>
+<script src="../tank/loco_v0.js"></script>
+<script>
+/* ------------------------------------------------------------------
+   検収ページ(S2-W3)。ロコ・水槽・獣の公開APIだけを叩く読み取り専用の検品台。
+   アプリ本体(index.html)とは無関係——ここでの装置は製品UIへの提案ではない。
+   系列非保持: 乱数・時刻依存の記憶を持たない。位置は (tm,t) の純関数の呼び出し結果のみ。
+------------------------------------------------------------------ */
+"use strict";
+const K    = window.KISEIJU_KEMONO;
+const TANK = window.KISEIJU_TANK;
+const LOCO = window.KISEIJU_LOCO;
+const statusEl = document.getElementById('status');
+document.getElementById('lver').textContent = LOCO.VERSION;
+document.getElementById('cver').textContent = TANK.CONTRACT_VERSION;
+
+/* ── 解決表(130体)と外接計測(使う体ごとに1回。measure 側で no をキーに再利用) ── */
+const mkCanvas = () => document.createElement('canvas');
+const LED = LOCO.resolve(K);
+LED.forEach(e => LOCO.measure(K, e, mkCanvas));
+
+/* ── 獣を描く 32×32 の作業キャンバス(1枚を使い回す。drawBeast が毎回 clearRect する) ── */
+const off = mkCanvas(); off.width = K.S; off.height = K.S;
+const ox  = off.getContext('2d');
+
+const W2 = TANK.LW*2, H2 = TANK.LH*2;   /* 320×240 → 2倍表示 */
+
+/* ── シーン1「型見本」の配役: 12 mover の代表 + school 見本のサクラエビ ── */
+const TYPESPEC = [
+ {mover:'ground_walk',   name:'カニ',              memo:'底を横歩き(往復)'},
+ {mover:'ground_sit',    name:'ホタテ',            memo:'底に据わる/稀にぱたぱた跳ぶ'},
+ {mover:'ground_lie',    name:'ヒラメ',            memo:'底に伏せる'},
+ {mover:'ground_crawl',  name:'マダコ',            memo:'底を這う(遅い)/驚くと噴射'},
+ {mover:'ground_upside', name:'サカサクラゲ',      memo:'底に逆さで寝そべる'},
+ {mover:'fixed',         name:'フジツボ',          memo:'固着=岩の上面 y=177'},
+ {mover:'burrow',        name:'チンアナゴ',        memo:'生え際スロット0(x=206)', slot:0},
+ {mover:'low_undulate',  name:'ウツボ',            memo:'低層をうねる'},
+ {mover:'low_still',     name:'チョウチンアンコウ',memo:'低層でじっと'},
+ {mover:'mid_swim',      name:'ミズクラゲ',        memo:'ぷかぷか+傘の拍'},
+ {mover:'mid_vertical',  name:'タチウオ',          memo:'中層に縦で立つ'},
+ {mover:'micro_walk',    name:'カイアシ類',        memo:'ちいさなランダムウォーク'},
+ {mover:'mid_swim',      name:'サクラエビ',        memo:'群れ=残像2粒(school)'}
+];
+const byName = n => LED.find(e => e.name === n);
+
+const TYPES = [], MISS = [];
+for(const s of TYPESPEC){
+  const e = byName(s.name);
+  if(!e){ MISS.push(s.name+'=解決表になし'); continue; }
+  if(e.mover !== s.mover) MISS.push(s.name+':期待'+s.mover+'≠実際'+e.mover);
+  TYPES.push({e, slot:s.slot, memo:s.memo});
+}
+
+/* ── 検収トグルの状態(すべて検収用。製品UIへの提案ではない) ── */
+let VEIL = 0;          /* とばり 0=ひる / 1=よる */
+let SLEEP = false;     /* ねむり: tm 凍結 + 眠りコマ */
+let STL0 = null;       /* おどろかした実時刻(秒)。null=未発火 */
+let PAUSED = false;    /* 巡回の一時停止 */
+let IDX = 0, CYCACC = 0;   /* 巡回の現在位置と滞在秒 */
+const CYC_SEC = 4;
+
+/* ── 時計。t=実時間(常に進む)/ tm=運動時計(ねむり中は進めない=承認③) ── */
+let TM = 0, TNOW = 0, tickLast = -1;
+
+const beastState = () => SLEEP ? 'sleep'
+                     : (STL0 !== null && TNOW - STL0 <= 1.4) ? 'rare' : 'idle';
+const startleT   = () => (STL0 === null) ? undefined : (TNOW - STL0);
+
+/* ── 獣スロット。drawDressed(…,{beastFn}) から (lx,state,f,t) で呼ばれる ── */
+function drawList(lx, list, f){
+  const bst = beastState(), st = startleT(), locoState = SLEEP ? 'sleep' : 'idle';
+  for(const it of list){
+    const e = it.e;
+    const p = LOCO.locoPos(e, TM, TNOW, {state:locoState, startleT:st, slot:it.slot});
+    if(p.trail){                       /* ⑤サクラエビの残像2粒: 1px・体色(ランプP[2]=B.col) */
+      lx.fillStyle = e.B.col;
+      for(const q of p.trail) lx.fillRect(q[0], q[1], 1, 1);
+    }
+    K.drawBeast(ox, e.B, bst, f);
+    lx.drawImage(off, p.x, p.y);
+  }
+}
+
+/* ── シーン定義 ── */
+const SCN = [
+ {id:'LOCO_types', ttl:'型見本 — 12 mover + school', tag:'1面/同時',
+  note:'12 の mover の代表を<b>同一水槽で同時に</b>動かす。加えて school 見本のサクラエビ(残像2粒)。'
+      +'配置規則は承認②のまま——底可動域 <code>cx∈[32,154]</code>・中層可動域 <code>x∈[24,296]×y∈[60,162]</code>・'
+      +'生え際3スロット <code>x=206/216/226</code>・固着岩の上面 <code>y=177</code>。'
+      +'「おどろかす」で カチ後ずさり(この面ではマダコの噴射とホタテの跳び)が見える。',
+  list:()=>TYPES},
+ {id:'LOCO_cycle', ttl:'巡回 — 130体を no 順に', tag:'1面/1体ずつ',
+  note:'no.1 から順に <b>4秒交代</b>で1体ずつ表示する。<code>slot</code> は渡さず、各 mover の既定に任せる。'
+      +'一時停止・まえへ・つぎへは検収用の送りで、巡回を止めても運動時計 tm は進む(止めるのは「ねむり」)。',
+  list:()=>[{e:LED[IDX]}]}
+];
+
+/* ── DOM 組み立て ── */
+const host = document.getElementById('scenes');
+for(const s of SCN){
+  const fig = document.createElement('figure'); fig.id = s.id;
+  const stg = document.createElement('div'); stg.className = 'stage';
+  const cv  = document.createElement('canvas');
+  cv.id = s.id+'_cv'; cv.width = W2; cv.height = H2;
+  stg.appendChild(cv); fig.appendChild(stg);
+
+  if(s.id === 'LOCO_cycle'){
+    const sub = document.createElement('div'); sub.className = 'bar sub';
+    sub.innerHTML = '<div class="grp"><span class="lbl">巡回</span>'
+      + '<button id="bPause">一時停止</button><button id="bPrev">まえへ</button><button id="bNext">つぎへ</button></div>'
+      + '<span class="note">4秒ごとに交代。130体で一巡およそ8分40秒。</span>';
+    fig.appendChild(sub);
+    const now = document.createElement('div'); now.id = 'cyc_now'; fig.appendChild(now);
+  }
+
+  const cap = document.createElement('figcaption');
+  cap.innerHTML = '<b>'+s.ttl+'<span>'+s.tag+'</span></b><br>'+s.note+'<br><code>id='+s.id+'</code>';
+  fig.appendChild(cap);
+
+  if(s.id === 'LOCO_types'){
+    const lg = document.createElement('div'); lg.className = 'legend';
+    lg.innerHTML = TYPES.map(it =>
+      '<div><em>'+it.e.mover+(it.e.style?'('+it.e.style+')':'')+'</em> — <i>'+it.e.name+'</i>'
+      +' <span>no.'+it.e.no+' / sink='+it.e.sink+'</span></div>').join('');
+    cap.appendChild(lg);
+  }
+  host.appendChild(fig);
+  s.ctx = cv.getContext('2d');
+}
+
+/* ── 巡回キャプション ── */
+const nowEl = document.getElementById('cyc_now');
+let shownIdx = -1;
+function updateCyc(){
+  if(shownIdx === IDX) return;
+  shownIdx = IDX;
+  const e = LED[IDX];
+  nowEl.innerHTML = '<span class="no">no.'+e.no+'</span>'+e.name
+    + ' <span class="sub">'+e.mover+(e.style?'('+e.style+')':'')
+    + ' / '+K.FAMN[e.fi]+'族 · '+K.ASPS[e.ai]+'系 · (fi,ai)=('+e.fi+','+e.ai+') / sink='+e.sink+'</span>';
+}
+
+/* ── 描画 ── */
+function render(f, t){
+  const state = SLEEP ? 'sleep' : 'listening';
+  for(const s of SCN){
+    TANK.drawDressed(state, f, t, VEIL, {beastFn:(lx,st,ff)=>drawList(lx, s.list(), ff), pearls:0});
+    TANK.presentTo(s.ctx, W2, H2, 'raw', t);   /* 素通しのみ */
+  }
+  updateCyc();
+}
+
+/* ── 秒6コマ。tm は tick 基準で 1/6 ずつ(ねむり中は加算しない) ── */
+function loop(now){
+  const tick = Math.floor(now/1000*6);
+  if(tick !== tickLast){
+    tickLast = tick;
+    TNOW = tick/6;
+    if(!SLEEP) TM += 1/6;
+    if(!PAUSED){
+      CYCACC += 1/6;
+      if(CYCACC >= CYC_SEC){ CYCACC -= CYC_SEC; IDX = (IDX+1) % LED.length; }
+    }
+    render(tick%4, TNOW);
+  }
+  requestAnimationFrame(loop);
+}
+
+/* ── トグル配線(検収用) ── */
+const redraw = () => render(tickLast < 0 ? 0 : tickLast%4, TNOW);
+document.querySelectorAll('.bar [data-v]').forEach(b => b.onclick = () => {
+  VEIL = +b.dataset.v;
+  document.querySelectorAll('.bar [data-v]').forEach(x => x.classList.toggle('on', x === b));
+  redraw();
+});
+const bSleep = document.getElementById('bSleep');
+bSleep.onclick = () => { SLEEP = !SLEEP; bSleep.textContent = SLEEP ? 'on' : 'off';
+                         bSleep.classList.toggle('on', SLEEP); redraw(); };
+document.getElementById('bStartle').onclick = () => { STL0 = TNOW; redraw(); };
+const bPause = document.getElementById('bPause');
+bPause.onclick = () => { PAUSED = !PAUSED; bPause.textContent = PAUSED ? '再開' : '一時停止';
+                         bPause.classList.toggle('on', PAUSED); };
+const step = d => { IDX = (IDX + d + LED.length) % LED.length; CYCACC = 0; redraw(); };
+document.getElementById('bPrev').onclick = () => step(-1);
+document.getElementById('bNext').onclick = () => step(+1);
+
+/* ── 起動 ── */
+render(0, 0);
+requestAnimationFrame(loop);
+
+if(MISS.length){ statusEl.className = 'ng';
+  statusEl.textContent = '型見本の配役に不一致: ' + MISS.join(' / '); }
+else statusEl.textContent = '解決 '+LED.length+'体 / 外接計測 '+LED.length+'体 / 型見本 '
+  + TYPES.length + '体(12 mover + school)/ 巡回 '+LED.length+'体・'+CYC_SEC+'秒交代 / 秒6コマ描画中';
+</script>
+</body>
+</html>

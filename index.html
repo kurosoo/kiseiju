@@ -228,6 +228,7 @@
 <script src="data/kiseiju_sounds.js"></script>
 <script src="beast/kemono130.js"></script>
 <script src="tank/suisou_v0.js"></script>
+<script src="tank/loco_v0.js"></script>
 <script>
 /* ================================================================
    §0 データ(プレースホルダ) — window.KISEIJU_DATA で差し替え可
@@ -1471,22 +1472,54 @@ function tankVeil(){                  /* 承認④: 暫定二値。時刻カー�
   const t=now(), hr=new Date().getHours();
   return (hr>=23 || hr<6 || t<S.sleepUntil) ? 1 : 0;
 }
+/* --- ロコS2-B結線(tank/loco_v0.js 読込時のみ。2026-08-21 中間検収OK=凍結) --- */
+let tkLed=null, tkTm=0, tkGBlend=0;
+function tkFind(B){                   /* 種レコード→ロコ解決表エントリ(外接は遅延計測) */
+  const K=window.KISEIJU_KEMONO, L=window.KISEIJU_LOCO;
+  if(!tkLed) tkLed=L.resolve(K);
+  const e=tkLed.find(x=>x.B===B);
+  if(e && !e.m) L.measure(K,e,()=>document.createElement("canvas"));
+  return e;
+}
+function tkTrail(lx2,p,col){          /* 承認⑤: サクラエビの残像2粒(1px・レコード色) */
+  if(!p.trail) return;
+  lx2.fillStyle=col;
+  for(const q of p.trail) lx2.fillRect(q[0],q[1],1,1);
+}
 function tankBeasts(lx2,state,f,t){   /* 【獣】スロット: 自獣+同席ゲスト(32×32等倍) */
-  const K=window.KISEIJU_KEMONO;
+  const K=window.KISEIJU_KEMONO, L=window.KISEIJU_LOCO;
   if(!kjOff){ kjOff=document.createElement("canvas"); kjOff.width=K.S; kjOff.height=K.S;
     kjOffCtx=kjOff.getContext("2d"); kjOffCtx.imageSmoothingEnabled=false; }
   const B=beastSpecies({nut:S.nut,total:S.total});
   K.drawBeast(kjOffCtx,B,beastState(),f);
-  lx2.drawImage(kjOff,152-16,116-16); /* 承認⑤: 中層仮アンカー(152,116)。ロコモーションはT2 */
+  if(L){                              /* ロコ経路(S2-B)。未読込なら T1 の仮アンカーへフォールバック */
+    const e=tkFind(B);
+    const st=(now()-kjRareT)/1000;    /* 承認④: 「驚く」は rare 発火時のみ */
+    const p=L.locoPos(e,tkTm,t,{state:tankState(), startleT:(st<1.4?st:undefined), slot:0});
+    lx2.drawImage(kjOff,p.x,p.y);
+    tkTrail(lx2,p,B.col);
+  } else lx2.drawImage(kjOff,152-16,116-16);
   if(S.enc){ const e=S.enc;
-    const gx=Math.round(e.gx*320), gy=clamp(Math.round(e.gy*240),60,162); /* 中層帯へクランプ */
-    K.drawBeast(kjOffCtx,beastSpecies({nut:e.friend.nut}),"sing",f);
-    lx2.drawImage(kjOff,gx-16,gy-16); }
+    const GB=beastSpecies({nut:e.friend.nut});
+    K.drawBeast(kjOffCtx,GB,"sing",f);
+    let gx=Math.round(e.gx*320)-16, gy=clamp(Math.round(e.gy*240),60,162)-16, gp=null;
+    if(L && e.phase!==2 && Math.abs(e.gx-0.72)<0.06){
+      /* 入退場は既存演出、滞在が定まったら約3秒かけてロコへ(承認・計画§3-6) */
+      tkGBlend=Math.min(1,tkGBlend+1/18);
+      const ge=tkFind(GB);
+      gp=L.locoPos(ge,tkTm,t,{state:(tankState()==="sleep"?"sleep":"idle"), slot:2});
+      const s=tkGBlend*tkGBlend*(3-2*tkGBlend);
+      gx=Math.round(gx+(gp.x-gx)*s); gy=Math.round(gy+(gp.y-gy)*s);
+    } else if(e.phase===2) tkGBlend=0;
+    lx2.drawImage(kjOff,gx,gy);
+    if(gp && tkGBlend>0.9) tkTrail(lx2,gp,GB.col);
+  } else tkGBlend=0;
 }
 function drawTank(ts){
   const T=window.KISEIJU_TANK;
   const tick=Math.floor(ts/1000*6);   /* 秒6コマ(規約) */
   if(tick!==tkLast){ tkLast=tick;
+    if(window.KISEIJU_LOCO && tankState()!=="sleep") tkTm+=1/6; /* 運動時計(承認③: ねむりで凍結) */
     T.drawDressed(tankState(), tick%4, tick/6, tankVeil(),
       {beastFn:tankBeasts, pearls:Math.min(6,S.pearlKeys.length)});
   }
