@@ -226,6 +226,7 @@
      読み込みに失敗しても下のプレースホルダで動く。 -->
 <script src="data/kiseiju_data.js"></script>
 <script src="data/kiseiju_sounds.js"></script>
+<script src="beast/kemono130.js"></script>
 <script>
 /* ================================================================
    §0 データ(プレースホルダ) — window.KISEIJU_DATA で差し替え可
@@ -753,6 +754,7 @@ function segTick(speech,t){
 
 /* --- 摂食 --- */
 function feed(cls,units,t){
+  kjFeedT=t;                     // スプライトの「たべる」状態(約1秒)
   if(S.walking && cls!==S.craving && cls!=="c"){ /* 散歩中も食べるが控えめ */ }
   if(cls==="c"){
     S.conv=Math.min(255,S.conv+3);
@@ -930,6 +932,7 @@ function onSoundEvent(id){
   const card=SOUND_CARDS[id]; if(!card || !S.booted) return;
   const t=now();
   if(t<S.sleepUntil) return;
+  kjRareT=t;                     // スプライトの「おどろく」状態(約2秒)
   if(!S.sounds) S.sounds={found:{},half:{}};
   if(S.craving==="snd:"+id){ S.cravingFed++;
     if(S.cravingFed===3){ say("きょうの ごちそう…！"); tryPearl("ごちそうの真珠"); } }
@@ -1241,8 +1244,12 @@ function drawScene(ts,dt){
   if(S.stage==="egg") drawEgg(W/2,H*0.52,ts);
   else {
     const sw=Math.sin(bob*0.6)*W*0.02;
-    drawBeast(g2, W/2+sw, H*0.5+Math.sin(bob*0.9)*8,
-      Math.min(W,H)*0.115, {nut:S.nut,hue:S.hue}, ts, true);
+    if(window.KISEIJU_KEMONO)
+      drawBeastSprite(g2, W/2+sw, H*0.5+Math.sin(bob*0.9)*8,
+        Math.min(W,H)*0.115, {nut:S.nut,total:S.total}, ts);
+    else
+      drawBeast(g2, W/2+sw, H*0.5+Math.sin(bob*0.9)*8,
+        Math.min(W,H)*0.115, {nut:S.nut,hue:S.hue}, ts, true);
     if(S.enc) drawGuest(ts);
   }
   drawVignette();
@@ -1289,6 +1296,49 @@ function drawEgg(cx,cy,ts){
   g2.fillStyle="rgba(231,236,244,0.07)";
   g2.beginPath(); g2.ellipse(-rx*0.35,-ry*0.4,13,20,0,0,7); g2.fill();
   g2.restore();
+}
+
+/* --- 獣130体スプライト経路(beast/kemono130.js 読込時のみ。読めなければ従来描画) --- */
+let kjOff=null, kjOffCtx=null, kjFeedT=0, kjRareT=0;
+function beastSpecies(genome){
+  /* 仮マッピング(2026-08-21 ユーザー承認Q3。確定は形態v2整理・HAICHI照合後に差し替え)
+     族: 支配栄養素(2位と8pt以上差)→ ゴツ(破裂)/さらり(摩擦)/もにょ(鼻)/あおん(母音)
+         拮抗 → 上位2軸のペアを残る6族へ: p+f=カチ, p+v=チヂ, p+n=ブルル,
+                f+n=しん, n+v=ほお, f+v=ゆらり
+     相(ai): 総摂取量を60刻みで0..12。種: 族×相で一意(格子は1セル1種)。seed未使用。 */
+  const K=window.KISEIJU_KEMONO;
+  const s=genome.nut.p+genome.nut.f+genome.nut.n+genome.nut.v+1e-6;
+  const sh={p:genome.nut.p/s, f:genome.nut.f/s, n:genome.nut.n/s, v:genome.nut.v/s};
+  const ord=Object.keys(sh).sort((a,b)=>sh[b]-sh[a]);
+  const PURE={p:0, f:5, n:4, v:6};
+  const PAIR={"fp":3, "pv":1, "np":2, "fn":9, "nv":8, "fv":7};
+  const fi=(sh[ord[0]]-sh[ord[1]]>=0.08) ? PURE[ord[0]]
+         : PAIR[[ord[0],ord[1]].sort().join("")];
+  const total=(genome.total!==undefined)?genome.total
+    :(genome.nut.p+genome.nut.f+genome.nut.n+genome.nut.v);
+  const ai=clamp(Math.floor(total/60),0,12);
+  return K.ROWS[fi][ai];
+}
+function beastState(){
+  const t=now();
+  const hr=new Date().getHours();
+  if(t<S.sleepUntil || hr>=23 || hr<6) return "sleep";
+  if(t-kjRareT<2000) return "rare";
+  if(t<S.singingUntil) return "sing";
+  if(t-kjFeedT<1000) return "eat";
+  return "idle";
+}
+function drawBeastSprite(c,cx,cy,R,genome,ts,stOverride){
+  const K=window.KISEIJU_KEMONO;
+  if(!kjOff){ kjOff=document.createElement("canvas"); kjOff.width=K.S; kjOff.height=K.S;
+    kjOffCtx=kjOff.getContext("2d"); kjOffCtx.imageSmoothingEnabled=false; }
+  const B=beastSpecies(genome);
+  const f=Math.floor(ts/(1000/K.FPS))&3;   // 秒6コマのフレームゲート
+  K.drawBeast(kjOffCtx,B,stOverride||beastState(),f);
+  const k=clamp(Math.round(R/14),2,8);     // 32×32 の整数倍拡大
+  c.imageSmoothingEnabled=false;
+  c.drawImage(kjOff,0,0,K.S,K.S,
+    Math.round(cx-K.S*k/2), Math.round(cy-K.S*k/2), K.S*k, K.S*k);
 }
 
 function beastColors(genome){
@@ -1373,8 +1423,12 @@ function drawGuest(ts){
   if(e.phase===2){ tx=1.25; e.gx=lerp(e.gx,tx,0.008); }
   else { tx=0.72; e.gx=lerp(e.gx,tx,0.012); }
   e.gy=0.5+Math.sin(el*0.8)*0.03;
-  drawBeast(g2, W*e.gx, H*e.gy, Math.min(W,H)*0.10,
-    {nut:e.friend.nut, hue:e.friend.hue, seed:e.friend.seed}, ts, false);
+  if(window.KISEIJU_KEMONO)
+    drawBeastSprite(g2, W*e.gx, H*e.gy, Math.min(W,H)*0.10,
+      {nut:e.friend.nut}, ts, "sing");
+  else
+    drawBeast(g2, W*e.gx, H*e.gy, Math.min(W,H)*0.10,
+      {nut:e.friend.nut, hue:e.friend.hue, seed:e.friend.seed}, ts, false);
 }
 
 /* ================================================================
@@ -1539,7 +1593,10 @@ async function renderMenu(){
       const c=document.createElement("canvas"); c.width=112; c.height=88;
       const cc=c.getContext("2d");
       cc.fillStyle="#16233E"; cc.fillRect(0,0,112,88);
-      drawBeast(cc,56,48,26,{nut:f.nut,hue:f.hue,seed:f.seed},0,false);
+      if(window.KISEIJU_KEMONO)
+        drawBeastSprite(cc,56,48,26,{nut:f.nut},0,"idle");
+      else
+        drawBeast(cc,56,48,26,{nut:f.nut,hue:f.hue,seed:f.seed},0,false);
       const info=document.createElement("div");
       info.innerHTML="<div class='nm serif'>"+f.name+"</div><div class='sub'>であった回数: "+f.count+"</div>";
       d.appendChild(c); d.appendChild(info); menuBody.appendChild(d);
