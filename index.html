@@ -227,6 +227,7 @@
 <script src="data/kiseiju_data.js"></script>
 <script src="data/kiseiju_sounds.js"></script>
 <script src="beast/kemono130.js"></script>
+<script src="tank/suisou_v0.js"></script>
 <script>
 /* ================================================================
    §0 データ(プレースホルダ) — window.KISEIJU_DATA で差し替え可
@@ -1202,6 +1203,12 @@ function spawnRareGlyph(card, half){
 let bob=0, blink=0, mouthAmp=0;
 function drawScene(ts,dt){
   bob+=dt;
+  /* 水槽T1(内容レイヤー): tank/suisou_v0.js 読込時のみ。読めなければ従来水槽へフォールバック */
+  const tk = S.stage==="beast" && !!window.KISEIJU_TANK && !!window.KISEIJU_KEMONO;
+  if(tk){
+    updateGuest();
+    drawTank(ts);
+  } else {
   // 水
   const grd=g2.createLinearGradient(0,0,0,H);
   grd.addColorStop(0,"#17324E"); grd.addColorStop(1,"#0C1424");
@@ -1225,6 +1232,7 @@ function drawScene(ts,dt){
     const pg=g2.createRadialGradient(px-2,py-2,1,px,py,7);
     pg.addColorStop(0,"#fff"); pg.addColorStop(0.5,"#EFE6D8"); pg.addColorStop(1,"#c9bda6");
     g2.fillStyle=pg; g2.beginPath(); g2.arc(px,py,6,0,7); g2.fill();
+  }
   }
   // 音素字の粒
   g2.font="16px Georgia,serif";
@@ -1258,7 +1266,7 @@ function drawScene(ts,dt){
     g2.fillStyle=rg; g2.fillRect(0,0,W,H);
   }
   if(S.stage==="egg") drawEgg(W/2,H*0.52,ts);
-  else {
+  else if(!tk) {
     const sw=Math.sin(bob*0.6)*W*0.02;
     if(window.KISEIJU_KEMONO)
       drawBeastSprite(g2, W/2+sw, H*0.5+Math.sin(bob*0.9)*8,
@@ -1268,7 +1276,7 @@ function drawScene(ts,dt){
         Math.min(W,H)*0.115, {nut:S.nut,hue:S.hue}, ts, true);
     if(S.enc) drawGuest(ts);
   }
-  drawVignette();
+  if(!tk) drawVignette();
 }
 function drawVignette(){
   const v=g2.createRadialGradient(W/2,H/2,Math.min(W,H)*0.35,W/2,H/2,Math.max(W,H)*0.75);
@@ -1432,19 +1440,64 @@ function drawBeast(c, cx, cy, R, genome, ts, isSelf){
   c.globalAlpha=1;
   c.restore();
 }
-function drawGuest(ts){
+function updateGuest(){
   const e=S.enc; if(!e) return;
   const el=(performance.now()-e.t0)/1000;
   let tx;
   if(e.phase===2){ tx=1.25; e.gx=lerp(e.gx,tx,0.008); }
   else { tx=0.72; e.gx=lerp(e.gx,tx,0.012); }
   e.gy=0.5+Math.sin(el*0.8)*0.03;
+}
+function drawGuest(ts){
+  const e=S.enc; if(!e) return;
+  updateGuest();
   if(window.KISEIJU_KEMONO)
     drawBeastSprite(g2, W*e.gx, H*e.gy, Math.min(W,H)*0.10,
       {nut:e.friend.nut}, ts, "sing");
   else
     drawBeast(g2, W*e.gx, H*e.gy, Math.min(W,H)*0.10,
       {nut:e.friend.nut, hue:e.friend.hue, seed:e.friend.seed}, ts, false);
+}
+
+/* --- 水槽T1(内容レイヤー)結線(tank/suisou_v0.js 読込時のみ。2026-08-21 承認①〜⑧) --- */
+let tkLast=-1;
+function tankState(){                 /* 承認③: ようす3態への写像 */
+  const t=now(), hr=new Date().getHours();
+  if(t<S.sleepUntil || hr>=23 || hr<6) return "sleep";
+  if(S.satiety>=100) return "full";
+  return "listening";
+}
+function tankVeil(){                  /* 承認④: 暫定二値。時刻カーブ設計は別途(スコープ外) */
+  const t=now(), hr=new Date().getHours();
+  return (hr>=23 || hr<6 || t<S.sleepUntil) ? 1 : 0;
+}
+function tankBeasts(lx2,state,f,t){   /* 【獣】スロット: 自獣+同席ゲスト(32×32等倍) */
+  const K=window.KISEIJU_KEMONO;
+  if(!kjOff){ kjOff=document.createElement("canvas"); kjOff.width=K.S; kjOff.height=K.S;
+    kjOffCtx=kjOff.getContext("2d"); kjOffCtx.imageSmoothingEnabled=false; }
+  const B=beastSpecies({nut:S.nut,total:S.total});
+  K.drawBeast(kjOffCtx,B,beastState(),f);
+  lx2.drawImage(kjOff,152-16,116-16); /* 承認⑤: 中層仮アンカー(152,116)。ロコモーションはT2 */
+  if(S.enc){ const e=S.enc;
+    const gx=Math.round(e.gx*320), gy=clamp(Math.round(e.gy*240),60,162); /* 中層帯へクランプ */
+    K.drawBeast(kjOffCtx,beastSpecies({nut:e.friend.nut}),"sing",f);
+    lx2.drawImage(kjOff,gx-16,gy-16); }
+}
+function drawTank(ts){
+  const T=window.KISEIJU_TANK;
+  const tick=Math.floor(ts/1000*6);   /* 秒6コマ(規約) */
+  if(tick!==tkLast){ tkLast=tick;
+    T.drawDressed(tankState(), tick%4, tick/6, tankVeil(),
+      {beastFn:tankBeasts, pearls:Math.min(6,S.pearlKeys.length)});
+  }
+  /* 承認②⑦: 素通し表示(#04070D=規約下地)・デバイスピクセル基準の整数倍・中央配置 */
+  g2.save(); g2.setTransform(1,0,0,1,0,0);
+  g2.fillStyle="#04070D"; g2.fillRect(0,0,cv.width,cv.height);
+  const k=Math.max(1,Math.floor(Math.min(cv.width/T.LW,cv.height/T.LH)));
+  g2.imageSmoothingEnabled=false;
+  g2.drawImage(T.low, Math.floor((cv.width-T.LW*k)/2), Math.floor((cv.height-T.LH*k)/2),
+    T.LW*k, T.LH*k);
+  g2.restore();
 }
 
 /* ================================================================
@@ -1750,7 +1803,10 @@ function loop(ts){
     $("craving").textContent = S.stage==="beast" ?
       ("ごちそう: "+cravingLabel()) : "たまご "+Math.round(hatchProgress()*100)+"%";
     const hr=new Date().getHours();
-    $("nightVeil").classList.toggle("on", (hr>=23||hr<6)||now()<S.sleepUntil);
+    /* 承認④: 水槽表示中は二重減光を避け、夜の暗さは水槽の veil 写像へ一本化。
+       卵ステージ・フォールバック時は従来どおり(承認⑥) */
+    const tkOn = S.stage==="beast" && !!window.KISEIJU_TANK && !!window.KISEIJU_KEMONO;
+    $("nightVeil").classList.toggle("on", !tkOn && ((hr>=23||hr<6)||now()<S.sleepUntil));
     saveT+=dt; if(saveT>20){ saveT=0; saveState(); }
   }
   requestAnimationFrame(loop);

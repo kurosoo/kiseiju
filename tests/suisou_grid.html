@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>検収 — 水槽 T1(tank/suisou_v0.js・移植版)</title>
+<style>
+:root{--shinkai:#0C1424;--minamo:#16233E;--gekko:#E7ECF4;--moya:#93A0B8;--hakko:#8FE3CF;--andon:#E8B37E;--shinju:#EFE6D8;--sango:#E2836F;--line:rgba(147,160,184,.18)}
+*{margin:0;padding:0;box-sizing:border-box}
+html{background:var(--shinkai)}
+body{background:var(--shinkai);color:var(--gekko);font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",-apple-system,sans-serif;line-height:1.8;-webkit-font-smoothing:antialiased}
+.wrap{max-width:760px;margin:0 auto;padding:28px 18px 70px}
+.serif{font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif}
+.en{font-family:Georgia,serif;letter-spacing:.3em;font-size:10px;color:var(--moya);text-transform:uppercase}
+header{padding:4px 0 18px;border-bottom:1px solid var(--line)}
+h1{font-size:26px;font-weight:600;letter-spacing:.08em}
+h1 small{font-size:12px;color:var(--hakko);letter-spacing:.2em;margin-left:12px;font-weight:400}
+.meta{margin-top:8px;font-size:11.5px;color:var(--moya);letter-spacing:.04em}
+.warn{margin-top:10px;font-size:12px;color:var(--andon);border:1px solid rgba(232,179,126,.35);border-radius:10px;padding:8px 12px;letter-spacing:.04em}
+.bar{position:sticky;top:0;z-index:9;display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:rgba(12,20,36,.94);backdrop-filter:blur(3px);border:1px solid var(--line);border-radius:12px;padding:9px 14px;margin:16px 0 20px;font-size:12px}
+.bar .grp{display:flex;gap:6px;align-items:center}
+.bar .lbl{color:var(--moya);letter-spacing:.12em;margin-right:2px}
+.bar button{background:#101B33;border:1px solid var(--line);color:var(--gekko);font:inherit;padding:4px 13px;border-radius:999px;cursor:pointer;letter-spacing:.08em}
+.bar button.on{background:rgba(143,227,207,.14);border-color:var(--hakko);color:var(--hakko)}
+.bar .note{color:var(--moya);font-size:11px;letter-spacing:.04em}
+#scenes{display:block}
+figure{background:linear-gradient(180deg,#101B33,#0B1326);border:1px solid var(--line);border-radius:14px;padding:12px;margin:0 0 20px}
+.stage{position:relative;background:#04070D;border-radius:8px;overflow:hidden;display:inline-block;line-height:0}
+.stage canvas{display:block;image-rendering:pixelated}
+figcaption{padding:10px 3px 2px;font-size:11.5px;color:var(--moya);letter-spacing:.04em;max-width:660px}
+figcaption b{color:var(--gekko);font-size:13.5px;letter-spacing:.1em}
+figcaption b span{color:var(--hakko);font-size:10.5px;margin-left:8px;letter-spacing:.14em}
+figcaption code{color:var(--shinju);background:#101B33;border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:10.5px}
+footer{padding-top:18px;border-top:1px solid var(--line);font-size:11px;color:var(--moya);letter-spacing:.06em}
+#status{font-size:11px;color:var(--hakko);letter-spacing:.06em;margin-top:6px}
+#status.ng{color:var(--sango)}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+<header>
+ <div class="en">Kiseiju &mdash; Tank Acceptance Grid / T1</div>
+ <h1 class="serif">検収 — 水槽 T1 <small>tank/suisou_v0.js(移植版)</small></h1>
+ <div class="meta">読み込み: <code>../beast/kemono130.js</code>(凍結スプライト)+ <code>../tank/suisou_v0.js</code>(水槽)。
+  描画前に <code>mkBaked(KISEIJU_KEMONO)</code> で7配役を焼き付け、<code>drawDressed(state,f,t,veil,{beastFn,pearls:4})</code> → <code>presentTo(g,W,H,mode,t)</code> の経路のみで描く。秒6コマ(<code>tick=floor(now/1000*6)</code>・<code>f=tick%4</code>・<code>t=tick/6</code>)。真珠は原本比較のため4個固定。</div>
+ <div class="warn">このページは<b>検収用</b>であり、<b>製品UIへの提案ではありません</b>。表示切替(素通し/05-1/05-6)・拡大・並べ方はいずれも検証のための装置で、アプリ本体に足すものではありません。</div>
+ <div id="status">初期化中…</div>
+</header>
+
+<div class="bar">
+ <div class="grp"><span class="lbl">表示</span><button data-m="raw" class="on">素通し</button><button data-m="d1">05-1</button><button data-m="d6">05-6</button></div>
+ <span class="note">切替は6面のみに掛かる(「夜の灯」拡大は素通し固定)。検収用であり製品UIへの提案ではない。</span>
+</div>
+
+<div id="scenes"></div>
+
+<footer>
+ 各シーンの <code>id</code> はスクリーンショット名(W5)と同名。1列レイアウト・拡大以外は 320&times;240 の2倍表示。<br>
+ 契約版: <span id="cver">—</span>
+</footer>
+</div>
+
+<script src="../beast/kemono130.js"></script>
+<script src="../tank/suisou_v0.js"></script>
+<script>
+/* ------------------------------------------------------------------
+   検収ページ(W3)。水槽モジュールの公開APIだけを叩く読み取り専用の検品台。
+   アプリ本体(index.html)とは無関係——ここでの装置は製品UIへの提案ではない。
+------------------------------------------------------------------ */
+"use strict";
+const K    = window.KISEIJU_KEMONO;
+const TANK = window.KISEIJU_TANK;
+const statusEl = document.getElementById('status');
+
+/* ── 獣の焼き付け(7配役)は描画前に1回だけ ── */
+TANK.mkBaked(K);
+document.getElementById('cver').textContent = TANK.CONTRACT_VERSION;
+
+/* ── 獣スロットのラッパ。drawDressed は opts.beastFn(lx,state,f,t) の形で呼ぶ ──
+      (drawCast は D7 で craft 恒真化済み。第4引数は取らない) */
+const OPTS = { beastFn:(g,st,f,t)=>TANK.drawCast(TANK.TANKS.B,st,f), pearls:4 };
+
+const W2 = TANK.LW*2, H2 = TANK.LH*2;   /* 320×240 → 2倍表示 */
+
+/* ── シーン7つ(参照実装 便6 の6面+「夜の灯」と同一パラメータ) ── */
+const SCN = [
+ {id:'T1_listening_day',   kind:'dress', state:'listening', veil:0, tag:'3態×とばり',
+  ttl:'きいている × 昼', note:'veil=0。ray1.00 / life1.00 / warm0 / wave1.00 —— 塵40・泡12。光条3本がいちばん立つ画。'},
+ {id:'T1_listening_night', kind:'dress', state:'listening', veil:1, tag:'3態×とばり',
+  ttl:'きいている × 夜', note:'veil=1。月光の名残 ray′=0.15・塵18・泡6。暗さの大半はL0/L1の減光で、L6の上掛けはα0.34の薄物。'},
+ {id:'T1_full_day',        kind:'dress', state:'full',      veil:0, tag:'3態×とばり',
+  ttl:'おなかいっぱい × 昼', note:'veil=0。ray.78 / life.72 / warm.60 / wave.58 —— 塵29・泡7。右上に行灯の暖。'},
+ {id:'T1_full_night',      kind:'dress', state:'full',      veil:1, tag:'3態×とばり',
+  ttl:'おなかいっぱい × 夜', note:'veil=1。塵13・泡3。行灯0.39はとばりの上に描かれる(部屋の灯)。'},
+ {id:'T1_sleep_day',       kind:'dress', state:'sleep',     veil:0, tag:'3態×とばり',
+  ttl:'ねむり × 昼', note:'veil=0。ray.16 / life.26 / warm.18 / wave.22 —— 塵10・泡3。獣は眠りコマ。'},
+ {id:'T1_sleep_night',     kind:'dress', state:'sleep',     veil:1, tag:'3態×とばり',
+  ttl:'ねむり × 夜', note:'veil=1。塵5・泡1、光条は実質消灯——いちばん静かな画。'},
+ {id:'T1_night_lantern',   kind:'zoom',  state:'listening', veil:1, tag:'拡大',
+  crop:{x:250,y:104,w:84,h:84}, scale:4,
+  ttl:'夜の灯(拡大)',
+  note:'きいている・とばり=夜(veil=1)固定。<b>チョウチンアンコウの行灯が上掛け越しに最輝で残ること</b>の検証。'
+      +'環境が沈むぶん発光種の andon / hakko 画素が画面で最も明るいものとして立つかを、'
+      +'<code>crop(250,104,84,84)</code>&times;4倍・<b>素通し固定</b>(下地 #04070D)で見る。表示切替は掛からない。'}
+];
+
+/* ── DOM 組み立て(1列・各シーンに id) ── */
+const host = document.getElementById('scenes');
+for(const s of SCN){
+  const fig = document.createElement('figure');
+  fig.id = s.id;
+  const st = document.createElement('div'); st.className='stage';
+  const cv = document.createElement('canvas');
+  cv.id = s.id+'_cv';
+  if(s.kind==='zoom'){ cv.width = s.crop.w*s.scale; cv.height = s.crop.h*s.scale; }
+  else { cv.width = W2; cv.height = H2; }
+  st.appendChild(cv);
+  const cap = document.createElement('figcaption');
+  cap.innerHTML = '<b>'+s.ttl+'<span>'+s.tag+'</span></b><br>'+s.note
+                + '<br><code>id='+s.id+'</code>';
+  fig.appendChild(st); fig.appendChild(cap);
+  host.appendChild(fig);
+  s.ctx = cv.getContext('2d');
+}
+
+/* ── 表示モード(6面のみ。拡大は素通し固定) ── */
+let MODE = 'raw';
+
+function render(f,t){
+  for(const s of SCN){
+    /* 低解像度キャンバス(TANK.low)は共有。シーンごとに描き直してから転写する */
+    TANK.drawDressed(s.state, f, t, s.veil, OPTS);
+    const g = s.ctx;
+    if(s.kind==='zoom'){
+      /* 拡大は presentTo を通さず、TANK.low から crop を直接切り出す(素通し固定) */
+      const cr = s.crop, sc = s.scale;
+      g.imageSmoothingEnabled = false;
+      g.fillStyle = '#04070D';                 /* 規約値: 素通しの下地 */
+      g.fillRect(0,0,cr.w*sc,cr.h*sc);
+      g.drawImage(TANK.low, cr.x,cr.y,cr.w,cr.h, 0,0, cr.w*sc,cr.h*sc);
+    }else{
+      TANK.presentTo(g, W2, H2, MODE, t);      /* D9: 表示の適用は水槽側に一本化 */
+    }
+  }
+}
+
+/* ── 秒6コマ ── */
+let last = -1;
+function loop(now){
+  const tick = Math.floor(now/1000*6);
+  if(tick !== last){ last = tick; render(tick%4, tick/6); }
+  requestAnimationFrame(loop);
+}
+render(0,0);
+requestAnimationFrame(loop);
+
+document.querySelectorAll('.bar [data-m]').forEach(b=>b.onclick=()=>{
+  MODE = b.dataset.m;
+  document.querySelectorAll('.bar [data-m]').forEach(x=>x.classList.toggle('on', x===b));
+  render(last<0?0:last%4, last<0?0:last/6);
+});
+
+statusEl.textContent = '焼き付け 7配役 OK / シーン '+SCN.length+'面 / 秒6コマ描画中';
+</script>
+</body>
+</html>
